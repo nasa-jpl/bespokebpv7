@@ -39,6 +39,8 @@ software to foreign countries or providing access to foreign persons.
 *****************************************************************************
 """
 
+import warnings
+
 import cbor2
 import pytest
 from hypothesis import given
@@ -212,6 +214,33 @@ def test_bpv7_unpack_crc_check() -> None:
         BPv7(tampered)
 
 
+def test_update_crc_ignores_stale_crc_value() -> None:
+    """update_crc yields the same CRC for a stale value as for the null fill."""
+    bundle = BPv7()
+    pb = bundle.primary_block
+    pb.crc_type = CRCType.CRC16
+    pb.crc = CRCType.CRC16.fill_value
+    pb.update_crc()
+    expected = pb.crc
+
+    pb.crc = b"\xab\xcd"
+    pb.update_crc()
+    assert pb.crc == expected
+
+
+def test_unpack_crc_verification_unchanged() -> None:
+    """A valid CRC16 primary block unpacks without a mismatch warning."""
+    bundle = BPv7()
+    bundle.primary_block.crc_type = CRCType.CRC16
+    bundle.primary_block.update_crc()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        BPv7(bytes(bundle))
+
+    assert not [w for w in caught if "CRC mismatch" in str(w.message)]
+
+
 def test_unpack_decode_errors() -> None:
     """Test robustness against bad data."""
     with pytest.raises(ValueError, match="CBOR decoding issue"):
@@ -349,6 +378,21 @@ def test_bpv7_unpack_raises_on_truncated_block_array() -> None:
         BPv7(raw_bytes)
 
 
+def test_bpv7_unpack_error_names_block_index() -> None:
+    """A malformed canonical block error names its bundle array index."""
+    pb_list = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    truncated_block = [1, 2, 0, 0]
+    raw_bytes = (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(truncated_block)
+        + b"\xff"
+    )
+
+    with pytest.raises(ValueError, match="bundle index 1"):
+        BPv7(raw_bytes)
+
+
 def test_bpv7_unpack_raises_on_truncated_admin_record() -> None:
     """Verify that BPv7.unpack() raises ValueError on truncated admin records in ADU."""
     # Set ADU_IS_ADMIN_RECORD flag (1 << 1 = 2)
@@ -373,6 +417,58 @@ def test_bpv7_unpack_raises_on_truncated_admin_record() -> None:
         BPv7(raw_bytes)
 
 
+def _bundle_with_admin_payload(admin_data: bytes) -> bytes:
+    """Build an indefinite-length bundle whose payload block is an admin record.
+
+    Returns:
+        The serialized bundle bytes.
+
+    """
+    pb_list = [7, 2, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    admin_block = [1, 2, 0, 0, admin_data]
+    return (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(admin_block)
+        + b"\xff"
+    )
+
+
+def _admin_payload_is_rejected(payload: bytes) -> bool:
+    """Check whether the admin payload fails to decode as a CBOR array.
+
+    Returns:
+        True when decoding fails or does not yield a list, False otherwise.
+
+    """
+    try:
+        bundle_converter.loads(payload, list)
+    except (cbor2.CBORDecodeError, TypeError):
+        return True
+    return False
+
+
+@given(
+    item=st.one_of(
+        st.integers(),
+        st.text(),
+        st.binary(),
+        st.dictionaries(st.text(), st.integers(), max_size=3),
+    )
+)
+def test_bpv7_unpack_wraps_non_array_admin_payload(item: object) -> None:
+    """Any CBOR item that is not an array raises ValueError, not a decode error."""
+    with pytest.raises(ValueError, match="Admin record payload is not a CBOR array"):
+        BPv7(_bundle_with_admin_payload(cbor2.dumps(item)))
+
+
+@given(admin_data=st.binary(max_size=32).filter(_admin_payload_is_rejected))
+def test_bpv7_unpack_wraps_undecodable_admin_payload(admin_data: bytes) -> None:
+    """Admin payload bytes that do not decode to an array raise ValueError."""
+    with pytest.raises(ValueError, match="Admin record payload is not a CBOR array"):
+        BPv7(_bundle_with_admin_payload(admin_data))
+
+
 _PB_LIST = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
 
 
@@ -384,6 +480,8 @@ _PB_LIST = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
         ([[7, 0, 0]], "Primary block CBOR array too short"),
         ([[*_PB_LIST[:6], 1000, 100]], "creation timestamp must be a 2-element array"),
         ([_PB_LIST, 7], "Canonical block CBOR item is not an array"),
+        ([_PB_LIST, "abcdefgh"], "Canonical block CBOR item is not an array"),
+        ([_PB_LIST, b"abcdefgh"], "Canonical block CBOR item is not an array"),
     ],
 )
 def test_bpv7_unpack_raises_value_error_on_malformed_shapes(
@@ -402,3 +500,18 @@ def test_bpv7_unpack_raises_on_truncated_fragment_fields() -> None:
         ValueError, match="Fragmented primary block CBOR array too short"
     ):
         BPv7(bundle_converter.dumps([pb_list]))
+
+
+def test_bpv7_unpack_wraps_block_field_type_errors() -> None:
+    """A block field with the wrong CBOR type raises ValueError, not TypeError."""
+    pb_list = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    bad_block = [1, [1, 2], 0, 0, b"payload"]
+    raw_bytes = (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(bad_block)
+        + b"\xff"
+    )
+
+    with pytest.raises(ValueError, match="malformed field types"):
+        BPv7(raw_bytes)
