@@ -129,7 +129,7 @@ Represents the Abstract Security Block (ASB). Inherits from `CanonicalBlock`.
 - `security_targets` (`list[int]`): List of security targets.
 - `security_context_id` (`int`): Security context identifier. Defaults to `0`.
 - `security_context_flags` (`SecurityContextFlags`): Security context flags.
-- `security_source` (`list[Any]`): Security source. Defaults to `[1, "none"]`.
+- `security_source` (`EndpointID`): Security source. Defaults to `dtn:none`.
 - `security_parameters` (`list[SecurityParameter]`): List of security
   parameters.
 - `security_results` (`list[SecurityResult]`): List of security results.
