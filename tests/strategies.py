@@ -63,15 +63,16 @@ from bespokebpv7.bundle_params import (
 )
 from bespokebpv7.tcpcl import TCPCL
 from bespokebpv7.tcpcl_enum import (
-    TCPCLv3MessageType,
     TCPCLv4MessageType,
     TCPCLVersion,
 )
 from bespokebpv7.tcpcl_messages import (
-    TCPCLv3Contact,
+    TCPCLv3ContactHeader,
     TCPCLv3DataAck,
     TCPCLv3DataSegment,
     TCPCLv3Keepalive,
+    TCPCLv3Length,
+    TCPCLv3RefuseBundle,
     TCPCLv3Shutdown,
     TCPCLv4Keepalive,
     TCPCLv4SessInit,
@@ -260,39 +261,46 @@ st_reception_claims = st.lists(
 # TCPCL Strategies
 # ==========================================
 
-st_tcpcl_version = st.sampled_from(TCPCLVersion)
-st_tcpclv3_msg_type = st.sampled_from(TCPCLv3MessageType)
 st_tcpclv4_msg_type = st.sampled_from(TCPCLv4MessageType)
 
 
-def st_tcpclv3_contact() -> st.SearchStrategy[TCPCLv3Contact]:
-    """Generate TCPCL v3 Contact messages with bounded random payloads.
+def st_eid_text() -> st.SearchStrategy[str]:
+    """Generate ASCII EIDs suitable for TCPCLv3 contact headers.
 
     Returns:
-        Strategy of TCPCLv3 Contacts
+        Strategy of EID URI strings (ASCII so byte length == character length)
+
+    """
+    return st.from_regex(r"^(ipn|dtn):[a-zA-Z0-9._-]{1,32}$", fullmatch=True)
+
+
+def st_tcpclv3_contact_header() -> st.SearchStrategy[TCPCLv3ContactHeader]:
+    """Generate TCPCLv3 contact headers with valid flag/keepalive ranges.
+
+    Returns:
+        Strategy of TCPCLv3ContactHeader instances
 
     """
     return st.builds(
-        TCPCLv3Contact,
-        payload=st.binary(max_size=256),
+        TCPCLv3ContactHeader,
+        flags=st.integers(min_value=0, max_value=0xFF),
+        keepalive_interval=st.integers(min_value=0, max_value=0xFFFF),
+        local_eid=st_eid_text(),
     )
 
 
 def st_tcpclv3_keepalive() -> st.SearchStrategy[TCPCLv3Keepalive]:
-    """Generate TCPCL v3 Keepalive messages with bounded random payloads.
+    """Generate TCPCL v3 Keepalive messages.
 
     Returns:
         Strategy of TCPCLv3 Keep Alive packets
 
     """
-    return st.builds(
-        TCPCLv3Keepalive,
-        payload=st.binary(max_size=256),
-    )
+    return st.builds(TCPCLv3Keepalive)
 
 
 def st_tcpclv3_shutdown() -> st.SearchStrategy[TCPCLv3Shutdown]:
-    """Generate TCPCL v3 Shutdown messages with bounded random payloads.
+    """Generate TCPCL v3 Shutdown messages covering all flag combinations.
 
     Returns:
         Strategy of TCPCLv3 Shutdown packets
@@ -300,12 +308,15 @@ def st_tcpclv3_shutdown() -> st.SearchStrategy[TCPCLv3Shutdown]:
     """
     return st.builds(
         TCPCLv3Shutdown,
-        payload=st.binary(max_size=256),
+        reason=st.one_of(st.none(), st.integers(min_value=0, max_value=0xFF)),
+        reconnection_delay=st.one_of(
+            st.none(), st.integers(min_value=0, max_value=2**32 - 1)
+        ),
     )
 
 
 def st_tcpclv3_data_segment() -> st.SearchStrategy[TCPCLv3DataSegment]:
-    """Generate TCPCL v3 Data Segment messages honoring flag and seq constraints.
+    """Generate TCPCL v3 Data Segment messages honoring flag constraints.
 
     Returns:
         Strategy of TCPCLv3 Data Segments
@@ -315,13 +326,12 @@ def st_tcpclv3_data_segment() -> st.SearchStrategy[TCPCLv3DataSegment]:
         TCPCLv3DataSegment,
         s_flag=st.booleans(),
         e_flag=st.booleans(),
-        sequence_number=st.integers(min_value=0, max_value=2**32 - 1),
         payload=st.binary(max_size=512),
     )
 
 
 def st_tcpclv3_data_ack() -> st.SearchStrategy[TCPCLv3DataAck]:
-    """Generate TCPCL v3 Data Ack messages with valid sequence numbers.
+    """Generate TCPCL v3 Ack messages with valid cumulative lengths.
 
     Returns:
         Strategy of TCPCLv3 Acks
@@ -329,7 +339,33 @@ def st_tcpclv3_data_ack() -> st.SearchStrategy[TCPCLv3DataAck]:
     """
     return st.builds(
         TCPCLv3DataAck,
-        sequence_number=st.integers(min_value=0, max_value=2**32 - 1),
+        acknowledged_length=st.integers(min_value=0, max_value=2**64 - 1),
+    )
+
+
+def st_tcpclv3_refuse_bundle() -> st.SearchStrategy[TCPCLv3RefuseBundle]:
+    """Generate TCPCL v3 Refuse Bundle messages.
+
+    Returns:
+        Strategy of TCPCLv3 Refuse Bundle messages
+
+    """
+    return st.builds(
+        TCPCLv3RefuseBundle,
+        reason_code=st.integers(min_value=0, max_value=0x0F),
+    )
+
+
+def st_tcpclv3_length() -> st.SearchStrategy[TCPCLv3Length]:
+    """Generate TCPCL v3 Length messages.
+
+    Returns:
+        Strategy of TCPCLv3 Length messages
+
+    """
+    return st.builds(
+        TCPCLv3Length,
+        bundle_length=st.integers(min_value=0, max_value=2**64 - 1),
     )
 
 
@@ -419,13 +455,6 @@ def st_tcpclv4_xfer_ack() -> st.SearchStrategy[TCPCLv4XferAck]:
 
 
 # Registry mapping (version, message_type) -> strategy for building the message.
-_V3_MSG_STRATEGIES = {
-    TCPCLv3MessageType.CONTACT: st_tcpclv3_contact,
-    TCPCLv3MessageType.KEEPALIVE: st_tcpclv3_keepalive,
-    TCPCLv3MessageType.SHUTDOWN: st_tcpclv3_shutdown,
-    TCPCLv3MessageType.DATA_SEGMENT: st_tcpclv3_data_segment,
-    TCPCLv3MessageType.DATA_ACK: st_tcpclv3_data_ack,
-}
 _V4_MSG_STRATEGIES = {
     TCPCLv4MessageType.SESS_INIT: st_tcpclv4_sess_init,
     TCPCLv4MessageType.KEEPALIVE: st_tcpclv4_keepalive,
@@ -485,26 +514,22 @@ def _build_bpv7_bundle_bytes(
 
 @st.composite
 def st_tcpcl_packet(draw: st.DrawFn) -> TCPCL:  # type: ignore[empty-body]
-    """Build a TCPCL packet with a random valid message.
+    """Build a v4 TCPCL packet with a random valid message.
 
-    Draws a version, picks a valid message_type for that version, and
-    constructs the inner message via the matching strategy.  The resulting
-    TCPCL object round-trips through bytes() / unpack().
+    Draws a message_type and constructs the inner message via the matching
+    strategy. The resulting TCPCL object round-trips through bytes() /
+    unpack(). v3 messages are not wrapped in TCPCL (RFC 7242 has no
+    per-message framing); use the v3 strategies directly instead.
 
     Returns:
         Constructed TCPCL packet
 
     """
-    version = draw(st_tcpcl_version)
-    if version == TCPCLVersion.V3:
-        msg_type = draw(st_tcpclv3_msg_type)
-        msg = draw(_V3_MSG_STRATEGIES[msg_type]())
-    else:
-        msg_type = draw(st_tcpclv4_msg_type)
-        msg = draw(_V4_MSG_STRATEGIES[msg_type]())
+    msg_type = draw(st_tcpclv4_msg_type)
+    msg = draw(_V4_MSG_STRATEGIES[msg_type]())
 
     pkt = TCPCL()
-    pkt.version = version
+    pkt.version = TCPCLVersion.V4
     pkt.message_type = msg_type
     pkt.message = msg
     return pkt

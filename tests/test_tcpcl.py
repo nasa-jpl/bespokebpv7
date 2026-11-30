@@ -57,10 +57,8 @@ from bespokebpv7 import (
     TCPCL,
     BPv7,
     TCPCLStreamParser,
-    TCPCLv3Contact,
     TCPCLv3DataAck,
     TCPCLv3DataSegment,
-    TCPCLv3MessageType,
     TCPCLVersion,
 )
 from bespokebpv7 import tcpcl as tcpcl_module
@@ -68,23 +66,66 @@ from bespokebpv7.tcpcl import MAGIC, MESSAGE_MAP
 from bespokebpv7.tcpcl_enum import TCPCLv4MessageType
 from bespokebpv7.tcpcl_messages import (
     TCPCLMessage,
+    TCPCLv3ContactHeader,
+    TCPCLv3Keepalive,
+    TCPCLv3Length,
+    TCPCLv3RefuseBundle,
     TCPCLv3Shutdown,
     TCPCLv4Keepalive,
     TCPCLv4SessTerm,
     TCPCLv4XferAck,
     TCPCLv4XferSegment,
 )
+from bespokebpv7.utils import encode_sdnv
+
+_MIN_V4_PACKET_HEADER = 10
+_UINT64_MAX = 0xFFFFFFFFFFFFFFFF
+_REFUSED_RESOURCES_EXHAUSTED = 0x2
+_LENGTH_1024 = 1024
+_DATA_ACK_NIBBLE = 0x20
+_MULTI_BYTE_SDNV_LEN = 2
 
 
-def _segment_bpv7(packet: TCPCL) -> BPv7 | None:
-    """Narrow packet.message to a segment type and return its .bpv7.
+def _build_v3_stream(
+    *messages: bytes,
+    flags: int = 0x01,
+    keepalive: int = 60,
+    eid: str = "ipn:3.0",
+) -> bytes:
+    """Wrap v3 message bytes in a v3 stream with a leading contact header.
 
     Returns:
-        The segment's extracted bpv7 attribute (None if unset).
+        The full v3 stream bytes.
 
     """
-    assert isinstance(packet.message, (TCPCLv3DataSegment, TCPCLv4XferSegment))
-    return packet.message.bpv7
+    header = _v3_contact_header_bytes(flags=flags, keepalive=keepalive, eid=eid)
+    return header + b"".join(messages)
+
+
+def _v3_messages(packets: list[Any]) -> list[Any]:
+    """Drop the contact header from a parsed v3 feed() result.
+
+    Returns:
+        The parsed messages without the leading contact header.
+
+    """
+    return [p for p in packets if not isinstance(p, TCPCLv3ContactHeader)]
+
+
+def _segment_bpv7(message: object) -> BPv7 | None:
+    """Narrow a parsed segment message and return its .bpv7 attribute.
+
+    Accepts either a bare message or a v4 TCPCL wrapper and returns the
+    segment's extracted bpv7 attribute (None if unset).
+
+    Returns:
+        The extracted BPv7 bundle, or None if absent.
+
+    """
+    if isinstance(message, TCPCL):
+        message = message.message
+    assert isinstance(message, (TCPCLv3DataSegment, TCPCLv4XferSegment))
+    return message.bpv7  # type: ignore[union-attr]
 
 
 def _build_simple_bpv7_bundle() -> BPv7:
@@ -102,6 +143,25 @@ def _build_simple_bpv7_bundle() -> BPv7:
     return bundle
 
 
+def _build_v3_segment_bytes(
+    *,
+    s_flag: bool,
+    e_flag: bool,
+    payload: bytes,
+) -> bytes:
+    """Build raw wire bytes for a single v3 DATA_SEGMENT message (RFC 7242).
+
+    Returns:
+        The serialized DATA_SEGMENT bytes.
+
+    """
+    seg = TCPCLv3DataSegment()
+    seg.s_flag = s_flag
+    seg.e_flag = e_flag
+    seg.payload = payload
+    return bytes(seg)
+
+
 def _build_segment_packet_bytes(
     *,
     version: TCPCLVersion,
@@ -110,37 +170,65 @@ def _build_segment_packet_bytes(
     sequence_number: int,
     payload: bytes,
 ) -> bytes:
-    """Build raw wire bytes for a single v3 DataSegment / v4 XferSegment packet.
+    """Build raw wire bytes for a single v4 XFER_SEGMENT packet (RFC 9174).
 
-    v3 DATA_SEGMENT keeps its RFC 7242 layout (1-byte flags S=0x80/E=0x40 +
-    4-byte sequence number). v4 XFER_SEGMENT uses the RFC 9174 Sec 5.2.2
-    layout (1-byte flags S=0x02/E=0x01 + 8-byte Transfer ID + 8-byte Data
-    length, with no Transfer Extension Items since these tests never need
-    them); `sequence_number` is reused as the Transfer ID in that case.
+    v4 XFER_SEGMENT uses the RFC 9174 Sec 5.2.2 layout (1-byte flags
+    S=0x02/E=0x01 + 8-byte Transfer ID + 8-byte Data length, with no
+    Transfer Extension Items since these tests never need them);
+    `sequence_number` is reused as the Transfer ID.
 
     Returns:
         The serialized TCPCL packet bytes.
 
+    Raises:
+        ValueError: If `version` is not TCPCLVersion.V4.
+
     """
-    if version == TCPCLVersion.V3:
-        msg_type: int = TCPCLv3MessageType.DATA_SEGMENT
-        flags = (0x80 if s_flag else 0) | (0x40 if e_flag else 0)
-        seg_payload = struct.pack(">B I", flags, sequence_number) + payload
-    else:
-        msg_type = TCPCLv4MessageType.XFER_SEGMENT
-        flags = (0x02 if s_flag else 0) | (0x01 if e_flag else 0)
-        seg_payload = struct.pack(">BQ", flags, sequence_number)
-        if s_flag:
-            # Transfer Extension Items Length (0, no items) -- only present
-            # on START segments per RFC 9174 Sec 5.2.2.
-            seg_payload += struct.pack(">I", 0)
-        seg_payload += struct.pack(">Q", len(payload)) + payload
+    if version != TCPCLVersion.V4:
+        msg = "v3 streams have no per-message framing; use _build_v3_segment_bytes"
+        raise ValueError(msg)
+    seg_payload = struct.pack(
+        ">BQ", (0x02 if s_flag else 0) | (0x01 if e_flag else 0), sequence_number
+    )
+    if s_flag:
+        # Transfer Extension Items Length (0, no items) -- only present
+        # on START segments per RFC 9174 Sec 5.2.2.
+        seg_payload += struct.pack(">I", 0)
+    seg_payload += struct.pack(">Q", len(payload)) + payload
     length = 1 + len(seg_payload)
-    return MAGIC + struct.pack(">B I B", version, length, msg_type) + seg_payload
+    return (
+        MAGIC
+        + struct.pack(">B I B", version, length, TCPCLv4MessageType.XFER_SEGMENT)
+        + seg_payload
+    )
 
 
-SEQNUM = 0xFFFFFFFF
-TCPMIN = 10
+def _v3_stream_bytes(*messages: bytes) -> bytes:
+    """Prepend a contact header to v3 message bytes to form a full v3 stream.
+
+    Returns:
+        The full v3 stream bytes.
+
+    """
+    return _v3_contact_header_bytes() + b"".join(messages)
+
+
+def _v3_contact_header_bytes(
+    flags: int = 0x01, keepalive: int = 60, eid: str = "ipn:3.0"
+) -> bytes:
+    """Canonical serialized v3 contact header used across parser tests.
+
+    Returns:
+        The serialized contact header bytes.
+
+    """
+    header = TCPCLv3ContactHeader()
+    header.flags = flags
+    header.keepalive_interval = keepalive
+    header.local_eid = eid
+    return bytes(header)
+
+
 TCPV3SHORT = 5
 THREE_SEGMENT_PACKETS = 3
 TWO_SEGMENT_PACKETS = 2
@@ -177,7 +265,7 @@ def test_malformed_magic_pbt(data: bytes) -> None:
 @given(st.binary(max_size=9))
 def test_short_buffer_pbt(buf: bytes) -> None:
     """Buffers shorter than 10 bytes raise ValueError('Buffer too short')."""
-    if len(buf) < TCPMIN:
+    if len(buf) < _MIN_V4_PACKET_HEADER:
         pkt = TCPCL()
         with pytest.raises(ValueError, match="Buffer too short"):
             pkt.unpack(buf)
@@ -191,14 +279,13 @@ def test_short_buffer_pbt(buf: bytes) -> None:
 @given(st_tcpclv3_data_segment())
 @settings(max_examples=100)
 def test_data_segment_flags_pbt(msg: TCPCLv3DataSegment) -> None:
-    """Round-trip preserves s_flag, e_flag, sequence_number, and payload."""
+    """Round-trip preserves s_flag, e_flag, and payload."""
     serialized = bytes(msg)
     result = TCPCLv3DataSegment()
     result.unpack(serialized)
 
     assert result.s_flag == msg.s_flag
     assert result.e_flag == msg.e_flag
-    assert result.sequence_number == msg.sequence_number
     assert result.payload == msg.payload
 
 
@@ -210,34 +297,25 @@ def test_data_segment_flags_pbt(msg: TCPCLv3DataSegment) -> None:
 @given(
     s_flag=st.booleans(),
     e_flag=st.booleans(),
-    seq=st.integers(min_value=0, max_value=2**32 - 1),
     payload=st.binary(max_size=512),
 )
 def test_rfc_compliance_v3_pbt(
     *,
     s_flag: bool,
     e_flag: bool,
-    seq: int,
     payload: bytes,
 ) -> None:
     """bytes(msg) matches the expected RFC 7242 wire layout.
 
-    Layout: 1-byte flags (S=0x80, E=0x40) + 4-byte big-endian sequence
-    number + payload bytes.
+    Layout: 1-byte header (0x10 | S<<1 | E) + SDNV data length + payload.
     """
     msg = TCPCLv3DataSegment()
     msg.s_flag = s_flag
     msg.e_flag = e_flag
-    msg.sequence_number = seq
     msg.payload = payload
 
-    flags_byte = 0
-    if s_flag:
-        flags_byte |= 0x80
-    if e_flag:
-        flags_byte |= 0x40
-
-    expected = struct.pack(">B I", flags_byte, seq) + payload
+    header_byte = 0x10 | (0x02 if s_flag else 0) | (0x01 if e_flag else 0)
+    expected = bytes([header_byte]) + encode_sdnv(len(payload)) + payload
     assert bytes(msg) == expected
 
 
@@ -277,20 +355,18 @@ def test_serialization_roundtrip_pbt(pkt: TCPCL) -> None:
 
 
 @given(
-    version=st.sampled_from(TCPCLVersion),
+    version=st.sampled_from([TCPCLVersion.V4]),
     invalid_type=st.integers(min_value=6, max_value=255),
 )
 def test_invalid_dispatch_pbt(version: TCPCLVersion, invalid_type: int) -> None:
-    """An unsupported message type raises ValueError."""
-    # Use a simple contact message payload; the type field itself is invalid
-    msg = TCPCLv3Contact()
-    msg.payload = b""
+    """An unsupported v4 message type raises ValueError."""
+    msg = TCPCLv4Keepalive()
     payload = bytes(msg)
     length = 1 + len(payload)
     buf = MAGIC + struct.pack(">B I B", version, length, invalid_type) + payload
 
     pkt = TCPCL()
-    with pytest.raises(ValueError, match="Unsupported TCPCL version"):
+    with pytest.raises(ValueError, match="Unsupported TCPCL version or type"):
         pkt.unpack(buf)
 
 
@@ -305,7 +381,6 @@ def test_bpv7_extraction_v3_positive_pbt(bundle_bytes: bytes) -> None:
     seg = TCPCLv3DataSegment()
     seg.s_flag = True
     seg.e_flag = True
-    seg.sequence_number = 1
     seg.payload = bundle_bytes
 
     serialized = bytes(seg)
@@ -324,7 +399,6 @@ def test_bpv7_extraction_v3_non_bundle_payload_pbt(bundle_bytes: bytes) -> None:
     seg = TCPCLv3DataSegment()
     seg.s_flag = True
     seg.e_flag = False
-    seg.sequence_number = 0
     seg.payload = bundle_bytes
 
     serialized = bytes(seg)
@@ -358,6 +432,8 @@ def test_stream_parser_fragmented_pbt(packets: list[Any]) -> None:
 
     assert len(recovered) == len(packets)
     for orig, rec in zip(packets, recovered, strict=True):
+        assert isinstance(orig, TCPCL)
+        assert isinstance(rec, TCPCL)
         assert rec.version == orig.version
         assert rec.message_type == orig.message_type
         assert rec.message is not None
@@ -366,7 +442,7 @@ def test_stream_parser_fragmented_pbt(packets: list[Any]) -> None:
 
 
 @given(
-    st.lists(st_tcpcl_packet(), max_size=5),
+    st.lists(st_tcpcl_packet(), min_size=1, max_size=5),
     st.lists(
         st.binary(max_size=5).filter(lambda b: MAGIC not in b),
         min_size=0,
@@ -377,16 +453,16 @@ def test_stream_parser_fragmented_pbt(packets: list[Any]) -> None:
 def test_stream_parser_with_noise_pbt(
     packets: list[Any], noise_chunks: list[Any]
 ) -> None:
-    """The stream parser recovers valid packets interleaved with random noise.
+    """The stream parser recovers v4 packets interleaved with random noise.
 
-    Noise bytes are placed between packets (before, between, and after).
-    Noise that doesn't form valid TCPCL packets is silently skipped via the
-    except (ValueError, struct.error): continue path in feed().
+    Noise bytes are placed between packets (never before the first, since a
+    v4 stream must begin with ``dtn!``). Noise that doesn't form valid TCPCL
+    packets is silently skipped via the v4 resync path in feed().
     """
     padded_noise = noise_chunks + [b""] * (len(packets) + 1 - len(noise_chunks))
     stream_parts: list[bytes] = []
     for i, pkt in enumerate(packets):
-        stream_parts.extend((padded_noise[i], bytes(pkt)))
+        stream_parts.extend((bytes(pkt), padded_noise[i]))
     stream_parts.append(padded_noise[len(packets)])  # trailing noise
 
     raw = b"".join(stream_parts)
@@ -399,6 +475,8 @@ def test_stream_parser_with_noise_pbt(
 
     assert len(recovered) == len(packets)
     for orig, rec in zip(packets, recovered, strict=True):
+        assert isinstance(orig, TCPCL)
+        assert isinstance(rec, TCPCL)
         assert rec.version == orig.version
         assert rec.message_type == orig.message_type
 
@@ -408,24 +486,20 @@ def test_stream_parser_with_noise_pbt(
 # ==========================================
 
 
-def test_v3_contact_minimal_payload() -> None:
-    """A v3 Contact packet with a minimal (empty) payload."""
-    msg = TCPCLv3Contact()
-    msg.payload = b""
+def test_v3_contact_header_minimal() -> None:
+    """A minimal v3 contact header round-trips with an empty EID."""
+    msg = TCPCLv3ContactHeader()
+    msg.flags = 0
+    msg.keepalive_interval = 0
+    msg.local_eid = ""
 
-    pkt = TCPCL()
-    pkt.version = TCPCLVersion.V3
-    pkt.message_type = TCPCLv3MessageType.CONTACT
-    pkt.message = msg
-
-    serialized = bytes(pkt)
-    result = TCPCL()
+    serialized = bytes(msg)
+    result = TCPCLv3ContactHeader()
     result.unpack(serialized)
 
-    assert result.version == TCPCLVersion.V3
-    assert result.message_type == TCPCLv3MessageType.CONTACT
-    assert isinstance(result.message, TCPCLv3Contact)
-    assert result.message.payload == b""
+    assert result.flags == 0
+    assert result.keepalive_interval == 0
+    assert not result.local_eid
 
 
 def test_v4_keepalive_zero_length() -> None:
@@ -447,16 +521,16 @@ def test_v4_keepalive_zero_length() -> None:
     assert result.message.payload == b""
 
 
-def test_v3_data_ack_max_seq() -> None:
-    """A TCPCLv3DataAck with sequence_number = 0xFFFFFFFF."""
+def test_v3_data_ack_large_length() -> None:
+    """A TCPCLv3DataAck with a large acknowledged_length round-trips."""
     msg = TCPCLv3DataAck()
-    msg.sequence_number = SEQNUM
+    msg.acknowledged_length = _UINT64_MAX
 
     serialized = bytes(msg)
     result = TCPCLv3DataAck()
     result.unpack(serialized)
 
-    assert result.sequence_number == SEQNUM
+    assert result.acknowledged_length == _UINT64_MAX
 
 
 # ==========================================
@@ -514,8 +588,8 @@ class _UnknownMessage(TCPCLMessage):
 def test_tcpcl_bytes_unknown_message_type() -> None:
     """__bytes__ raises AttributeError for a message not in MESSAGE_MAP."""
     pkt = TCPCL()
-    pkt.version = TCPCLVersion.V3
-    pkt.message_type = TCPCLv3MessageType.CONTACT
+    pkt.version = TCPCLVersion.V4
+    pkt.message_type = 0x7F  # type: ignore[assignment]
     pkt.message = _UnknownMessage()
 
     with pytest.raises(AttributeError, match="Could not determine TCPCL message type"):
@@ -532,7 +606,7 @@ def test_tcpcl_payload_length_mismatch_pbt(data: bytes) -> None:
     buf = (
         MAGIC
         + struct.pack(
-            ">B I B", TCPCLVersion.V3, fake_length, TCPCLv3MessageType.CONTACT
+            ">B I B", TCPCLVersion.V4, fake_length, TCPCLv4MessageType.KEEPALIVE
         )
         + payload
     )
@@ -541,20 +615,31 @@ def test_tcpcl_payload_length_mismatch_pbt(data: bytes) -> None:
         pkt.unpack(buf)
 
 
-@given(st.binary(max_size=4))
-def test_tcpcl_v3_data_segment_short_header_pbt(buf: bytes) -> None:
-    """TCPCLv3DataSegment.unpack raises ValueError for buffers < 5 bytes."""
-    if len(buf) < TCPV3SHORT:
-        msg = TCPCLv3DataSegment()
-        with pytest.raises(ValueError, match="Buffer too short for TCPCLv3DataSegment"):
-            msg.unpack(buf)
+@given(st.binary(max_size=0))
+def test_tcpcl_v3_data_segment_empty_buffer_pbt(buf: bytes) -> None:
+    """TCPCLv3DataSegment.unpack raises ValueError on an empty buffer."""
+    msg = TCPCLv3DataSegment()
+    with pytest.raises(ValueError, match="buffer too short"):
+        msg.unpack(buf)
 
 
-@given(st.binary(max_size=3))
-def test_tcpcl_v3_data_ack_short_buffer_pbt(buf: bytes) -> None:
-    """TCPCLv3DataAck.unpack raises ValueError for buffers < 4 bytes."""
+@given(st.just(b""))
+def test_tcpcl_v3_data_ack_empty_buffer_pbt(buf: bytes) -> None:
+    """TCPCLv3DataAck.unpack raises ValueError on an empty buffer."""
     msg = TCPCLv3DataAck()
-    with pytest.raises(ValueError, match="Buffer too short for TCPCLv3DataAck"):
+    with pytest.raises(ValueError, match="buffer too short"):
+        msg.unpack(buf)
+
+
+def _not_ack_nibble(buf: bytes) -> bool:
+    return buf[0] & 0xF0 != _DATA_ACK_NIBBLE
+
+
+@given(st.binary(min_size=1, max_size=8).filter(_not_ack_nibble))
+def test_tcpcl_v3_data_ack_wrong_nibble_pbt(buf: bytes) -> None:
+    """TCPCLv3DataAck.unpack raises ValueError for a wrong type nibble."""
+    msg = TCPCLv3DataAck()
+    with pytest.raises(ValueError, match="wrong message type nibble"):
         msg.unpack(buf)
 
 
@@ -748,47 +833,51 @@ def test_v4_xfer_segment_bpv7_serialization_pbt(msg: TCPCLv4XferSegment) -> None
 
 @given(
     st.lists(st_tcpcl_packet(), min_size=1, max_size=5),
-    st.binary(max_size=20),
+    st.binary(max_size=20).filter(lambda b: MAGIC not in b),
 )
 @settings(max_examples=20)
 def test_stream_parser_noise_before_packets_pbt(
     packets: list[Any], noise: bytes
 ) -> None:
-    """Noise before the first packet is skipped (start_idx > 0 path)."""
-    # Prepend noise that doesn't contain MAGIC to force the start_idx > 0 path
-    no_magic_noise = noise.replace(MAGIC, b"")
-    raw = no_magic_noise + b"".join(bytes(p) for p in packets)
+    """Trailing garbage after valid v4 packets does not corrupt them.
+
+    A v4 stream must begin with ``dtn!``; noise before the first magic
+    is rejected, so this test places the noise after the packets. The
+    v4 resync path recovers the framed packets and ignores the tail.
+    """
+    raw = b"".join(bytes(p) for p in packets) + noise
 
     parser = TCPCLStreamParser()
-    recovered = []
-    for i in range(len(raw)):
-        recovered.extend(parser.feed(raw[i : i + 1]))
-    recovered.extend(parser.feed(b""))
+    recovered = parser.feed(raw)
 
     assert len(recovered) == len(packets)
     for orig, rec in zip(packets, recovered, strict=True):
+        assert isinstance(orig, TCPCL)
+        assert isinstance(rec, TCPCL)
         assert rec.version == orig.version
         assert rec.message_type == orig.message_type
 
 
 def test_stream_parser_invalid_packet_skipped() -> None:
-    """A buffer that parses as a valid MAGIC+header but invalid message is skipped."""
-    # Build a valid header with an invalid version byte (6) that causes
-    # MESSAGE_MAP lookup to fail during unpack.
-    bad_version = 6
-    msg = TCPCLv3Contact()
-    msg.payload = b""
-    payload = bytes(msg)
+    """A v4 frame with an unknown message type is skipped, not fatal."""
+    # A v4 frame whose type byte is not a known v4 message type: the v4
+    # resync path silently skips it and recovers the following frames.
+    unknown_type = 0x7F
+    payload = b""
     length = 1 + len(payload)
-    buf = (
-        MAGIC
-        + struct.pack(">B I B", bad_version, length, TCPCLv3MessageType.CONTACT)
-        + payload
-    )
+    bad = MAGIC + struct.pack(">B I B", TCPCLVersion.V4, length, unknown_type) + payload
+
+    good = TCPCL()
+    good.version = TCPCLVersion.V4
+    good.message_type = TCPCLv4MessageType.KEEPALIVE
+    good.message = TCPCLv4Keepalive()
+    raw = bad + bytes(good)
 
     parser = TCPCLStreamParser()
-    recovered = parser.feed(buf)
-    assert len(recovered) == 0
+    recovered = parser.feed(raw)
+    assert len(recovered) == 1
+    assert isinstance(recovered[0], TCPCL)
+    assert recovered[0].message_type == TCPCLv4MessageType.KEEPALIVE
 
 
 @given(st_tcpclv4_xfer_ack())
@@ -813,7 +902,6 @@ def test_data_segment_v3_bpv7_serialization_path_pbt(bundle_bytes: bytes) -> Non
     seg = TCPCLv3DataSegment()
     seg.s_flag = True
     seg.e_flag = True
-    seg.sequence_number = 1
     seg.payload = bundle_bytes
 
     # Unpack to set .bpv7
@@ -821,8 +909,7 @@ def test_data_segment_v3_bpv7_serialization_path_pbt(bundle_bytes: bytes) -> Non
     assert seg.bpv7 is not None
 
     # Now __bytes__ should use bytes(self.bpv7) since bpv7 is truthy
-    flags_byte = 0x80 | 0x40
-    expected = struct.pack(">B I", flags_byte, 1) + bundle_bytes
+    expected = bytes([0x13]) + encode_sdnv(len(bundle_bytes)) + bundle_bytes
     assert bytes(seg) == expected
 
 
@@ -865,24 +952,11 @@ def test_tcpcl_bytes_no_message() -> None:
     assert bytes(pkt) == b""
 
 
-def test_stream_parser_noise_before_magic_starts_packet() -> None:
-    """Noise before a valid packet forces start_idx > 0, triggering the
-    del self.buffer[:start_idx] path in the stream parser.
-    """
-    msg = TCPCLv3Contact()
-    msg.payload = b"hello"
-    pkt = TCPCL()
-    pkt.version = TCPCLVersion.V3
-    pkt.message_type = TCPCLv3MessageType.CONTACT
-    pkt.message = msg
-
-    stream = b"\x00\x00\x00" + bytes(pkt)
-
+def test_stream_parser_leading_garbage_raises() -> None:
+    """A stream whose first byte is not 'd' is rejected immediately."""
     parser = TCPCLStreamParser()
-    recovered = parser.feed(stream)
-    assert len(recovered) == 1
-    assert recovered[0].version == TCPCLVersion.V3
-    assert recovered[0].message_type == TCPCLv3MessageType.CONTACT
+    with pytest.raises(ValueError, match="bad magic"):
+        parser.feed(b"\x00\x00\x00dtn!")
 
 
 # ==========================================
@@ -903,36 +977,31 @@ def test_stream_parser_reassembles_multi_segment_v3_bundle(
         bundle_bytes[2 * third :],
     ]
 
-    raw = (
-        _build_segment_packet_bytes(
-            version=TCPCLVersion.V3,
+    raw = _v3_stream_bytes(
+        _build_v3_segment_bytes(
             s_flag=True,
             e_flag=False,
-            sequence_number=0,
             payload=chunks[0],
-        )
-        + _build_segment_packet_bytes(
-            version=TCPCLVersion.V3,
+        ),
+        _build_v3_segment_bytes(
             s_flag=False,
             e_flag=False,
-            sequence_number=1,
             payload=chunks[1],
-        )
-        + _build_segment_packet_bytes(
-            version=TCPCLVersion.V3,
+        ),
+        _build_v3_segment_bytes(
             s_flag=False,
             e_flag=True,
-            sequence_number=2,
             payload=chunks[2],
-        )
+        ),
     )
 
     parser = TCPCLStreamParser()
     packets = parser.feed(raw)
-    assert len(packets) == THREE_SEGMENT_PACKETS
-    assert _segment_bpv7(packets[0]) is None
-    assert _segment_bpv7(packets[1]) is None
-    final_bpv7 = _segment_bpv7(packets[2])
+    segments = _v3_messages(packets)
+    assert len(segments) == THREE_SEGMENT_PACKETS
+    assert _segment_bpv7(segments[0]) is None
+    assert _segment_bpv7(segments[1]) is None
+    final_bpv7 = _segment_bpv7(segments[2])
     assert final_bpv7 is not None
     assert bytes(final_bpv7) == bundle_bytes
 
@@ -986,15 +1055,15 @@ def test_stream_parser_reassembles_multi_segment_v4_bundle(
 
 def test_stream_parser_discards_orphan_middle_segment() -> None:
     """A middle segment with no transfer in progress is discarded."""
-    raw = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
-        s_flag=False,
-        e_flag=False,
-        sequence_number=0,
-        payload=b"orphan",
+    raw = _v3_stream_bytes(
+        _build_v3_segment_bytes(
+            s_flag=False,
+            e_flag=False,
+            payload=b"orphan",
+        )
     )
     parser = TCPCLStreamParser()
-    packets = parser.feed(raw)
+    packets = _v3_messages(parser.feed(raw))
     assert len(packets) == 1
     assert _segment_bpv7(packets[0]) is None
     assert parser._transfer_buffer is None
@@ -1004,29 +1073,25 @@ def test_stream_parser_new_start_aborts_stale_transfer() -> None:
     """An S=1 segment mid-transfer discards the stale buffer and restarts."""
     parser = TCPCLStreamParser()
 
-    start1 = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
-        s_flag=True,
-        e_flag=False,
-        sequence_number=0,
-        payload=b"stale-start",
+    start1 = _v3_stream_bytes(
+        _build_v3_segment_bytes(
+            s_flag=True,
+            e_flag=False,
+            payload=b"stale-start",
+        )
     )
     parser.feed(start1)
     assert parser._transfer_buffer == bytearray(b"stale-start")
 
     bundle_bytes = bytes(_build_simple_bpv7_bundle())
-    start2 = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
+    start2 = _build_v3_segment_bytes(
         s_flag=True,
         e_flag=False,
-        sequence_number=1,
         payload=bundle_bytes[: len(bundle_bytes) // 2],
     )
-    end2 = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
+    end2 = _build_v3_segment_bytes(
         s_flag=False,
         e_flag=True,
-        sequence_number=2,
         payload=bundle_bytes[len(bundle_bytes) // 2 :],
     )
     packets = parser.feed(start2 + end2)
@@ -1039,24 +1104,19 @@ def test_stream_parser_new_start_aborts_stale_transfer() -> None:
 def test_stream_parser_clears_on_shutdown() -> None:
     """A SHUTDOWN/SESS_TERM message clears any in-progress reassembly buffer."""
     parser = TCPCLStreamParser()
-    start = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
-        s_flag=True,
-        e_flag=False,
-        sequence_number=0,
-        payload=b"mid-transfer",
+    start = _v3_stream_bytes(
+        _build_v3_segment_bytes(
+            s_flag=True,
+            e_flag=False,
+            payload=b"mid-transfer",
+        )
     )
     parser.feed(start)
     assert parser._transfer_buffer is not None
 
     shutdown_msg = TCPCLv3Shutdown()
-    shutdown_msg.payload = b""
-    shutdown_pkt = TCPCL()
-    shutdown_pkt.version = TCPCLVersion.V3
-    shutdown_pkt.message_type = TCPCLv3MessageType.SHUTDOWN
-    shutdown_pkt.message = shutdown_msg
 
-    parser.feed(bytes(shutdown_pkt))
+    parser.feed(bytes(shutdown_msg))
     assert parser._transfer_buffer is None
 
 
@@ -1089,29 +1149,23 @@ def test_stream_parser_buffer_cap_aborts(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(tcpcl_module, "MAX_TRANSFER_BUFFER_SIZE", 10)
 
     parser = TCPCLStreamParser()
-    start = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
+    start = _build_v3_segment_bytes(
         s_flag=True,
         e_flag=False,
-        sequence_number=0,
         payload=b"12345",
     )
-    middle = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
+    middle = _build_v3_segment_bytes(
         s_flag=False,
         e_flag=False,
-        sequence_number=1,
         payload=b"1234567890",
     )
-    end = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
+    end = _build_v3_segment_bytes(
         s_flag=False,
         e_flag=True,
-        sequence_number=2,
         payload=b"x",
     )
 
-    packets = parser.feed(start + middle + end)
+    packets = _v3_messages(parser.feed(_v3_stream_bytes(start, middle, end)))
     assert len(packets) == THREE_SEGMENT_PACKETS
     assert parser._transfer_buffer is None
     # The terminal segment arrives with no transfer in progress (aborted by
@@ -1122,15 +1176,15 @@ def test_stream_parser_buffer_cap_aborts(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_stream_parser_degenerate_end_only_segment() -> None:
     """An E=1-only segment with no prior transfer parses directly as single-segment."""
     bundle_bytes = bytes(_build_simple_bpv7_bundle())
-    raw = _build_segment_packet_bytes(
-        version=TCPCLVersion.V3,
-        s_flag=False,
-        e_flag=True,
-        sequence_number=0,
-        payload=bundle_bytes,
+    raw = _v3_stream_bytes(
+        _build_v3_segment_bytes(
+            s_flag=False,
+            e_flag=True,
+            payload=bundle_bytes,
+        )
     )
     parser = TCPCLStreamParser()
-    packets = parser.feed(raw)
+    packets = _v3_messages(parser.feed(raw))
     assert len(packets) == 1
     final_bpv7 = _segment_bpv7(packets[0])
     assert final_bpv7 is not None
@@ -1142,3 +1196,168 @@ def test_tcpcl_zero_length_raises() -> None:
     buf = MAGIC + struct.pack(">B I B", 4, 0, 0x01)
     with pytest.raises(ValueError, match="message type byte"):
         TCPCL().unpack(buf)
+
+
+# ==========================================
+# Golden wire vectors (RFC 7242)
+# ==========================================
+
+
+def test_v3_contact_header_golden() -> None:
+    """Contact header matches RFC 7242 Figure 3 byte layout."""
+    header = TCPCLv3ContactHeader()
+    header.flags = 0x01
+    header.keepalive_interval = 60
+    header.local_eid = "ipn:3.0"
+    # dtn! | version 3 | flags 0x01 | keepalive 0x003c | SDNV(7) | "ipn:3.0"
+    assert bytes(header) == b"dtn!" + b"\x03\x01\x00\x3c\x07ipn:3.0"
+
+
+def test_v3_contact_header_roundtrip_and_rejects() -> None:
+    """Contact header round-trips; bad magic/version/truncation raise ValueError."""
+    header = TCPCLv3ContactHeader()
+    header.flags = 0x05
+    header.keepalive_interval = 0xABCD
+    header.local_eid = "ipn:42.7"
+    raw = bytes(header)
+    parsed = TCPCLv3ContactHeader()
+    parsed.unpack(raw)
+    assert (parsed.flags, parsed.keepalive_interval, parsed.local_eid) == (
+        0x05,
+        0xABCD,
+        "ipn:42.7",
+    )
+
+    bad_magic = b"dtn?" + raw[4:]
+    with pytest.raises(ValueError, match=r"bad magic b'dtn\?'"):
+        TCPCLv3ContactHeader().unpack(bad_magic)
+
+    bad_version = raw[:4] + b"\x04" + raw[5:]
+    with pytest.raises(ValueError, match=r"unsupported version 0x04"):
+        TCPCLv3ContactHeader().unpack(bad_version)
+
+    with pytest.raises(ValueError, match=r"truncated EID"):
+        TCPCLv3ContactHeader().unpack(raw[:-2])
+
+
+def test_v3_data_segment_golden() -> None:
+    """DATA_SEGMENT wire bytes: 0x1X | SDNV(len) | payload."""
+    s_only = TCPCLv3DataSegment()
+    s_only.s_flag = True
+    s_only.e_flag = False
+    s_only.payload = b"abc"
+    assert bytes(s_only) == b"\x12" + encode_sdnv(3) + b"abc"
+
+    e_only = TCPCLv3DataSegment()
+    e_only.s_flag = False
+    e_only.e_flag = True
+    e_only.payload = b"abc"
+    assert bytes(e_only) == b"\x11" + encode_sdnv(3) + b"abc"
+
+    both = TCPCLv3DataSegment()
+    both.s_flag = True
+    both.e_flag = True
+    both.payload = b"abc"
+    assert bytes(both) == b"\x13" + encode_sdnv(3) + b"abc"
+
+
+def test_v3_data_ack_golden() -> None:
+    """ACK_SEGMENT is 0x20 followed by SDNV cumulative length."""
+    msg = TCPCLv3DataAck()
+    msg.acknowledged_length = 300
+    assert bytes(msg) == b"\x20" + encode_sdnv(300)
+
+
+def test_v3_shutdown_golden() -> None:
+    """SHUTDOWN flag combinations: 0x50, 0x52+reason, 0x51+delay, 0x53+both."""
+    plain = TCPCLv3Shutdown()
+    assert bytes(plain) == b"\x50"
+
+    reason = TCPCLv3Shutdown()
+    reason.reason = 0x02
+    assert bytes(reason) == b"\x52\x02"
+
+    delay = TCPCLv3Shutdown()
+    delay.reconnection_delay = 5
+    assert bytes(delay) == b"\x51" + encode_sdnv(5)
+
+    both = TCPCLv3Shutdown()
+    both.reason = 0x01
+    both.reconnection_delay = 300
+    assert bytes(both) == b"\x53\x01" + encode_sdnv(300)
+
+    for msg in (plain, reason, delay, both):
+        parsed = TCPCLv3Shutdown()
+        parsed.unpack(bytes(msg))
+        assert (parsed.reason, parsed.reconnection_delay) == (
+            msg.reason,
+            msg.reconnection_delay,
+        )
+
+
+def test_v3_refuse_bundle_golden() -> None:
+    """REFUSE_BUNDLE is 0x30 | reason_code."""
+    msg = TCPCLv3RefuseBundle()
+    msg.reason_code = _REFUSED_RESOURCES_EXHAUSTED
+    assert bytes(msg) == b"\x32"
+    parsed = TCPCLv3RefuseBundle()
+    parsed.unpack(bytes(msg))
+    assert parsed.reason_code == _REFUSED_RESOURCES_EXHAUSTED
+
+
+def test_v3_length_golden() -> None:
+    """LENGTH is 0x60 followed by SDNV total bundle length."""
+    msg = TCPCLv3Length()
+    msg.bundle_length = _LENGTH_1024
+    assert bytes(msg) == b"\x60" + encode_sdnv(_LENGTH_1024)
+    parsed = TCPCLv3Length()
+    parsed.unpack(bytes(msg))
+    assert parsed.bundle_length == _LENGTH_1024
+
+
+def test_v3_keepalive_golden() -> None:
+    """KEEPALIVE is exactly one byte 0x40."""
+    assert bytes(TCPCLv3Keepalive()) == b"\x40"
+
+
+# ==========================================
+# v3 stream parser error-message contract
+# ==========================================
+
+
+def test_v3_parser_bad_magic_error_names_offset() -> None:
+    """Bad magic raises ValueError naming offset and offending byte."""
+    parser = TCPCLStreamParser()
+    with pytest.raises(ValueError, match=r"offset 0.*0x44"):
+        parser.feed(b"D")
+
+
+def test_v3_parser_unknown_nibble_error_names_offset_and_byte() -> None:
+    """Unknown v3 message type nibble raises ValueError naming offset/byte."""
+    parser = TCPCLStreamParser()
+    stream = _v3_stream_bytes() + b"\x70"  # type nibble 0x7 is unassigned
+    with pytest.raises(ValueError, match=r"nibble 0x7 at offset 0"):
+        parser.feed(stream)
+
+
+def test_v3_parser_overlong_sdnv_raises() -> None:
+    """An SDNV longer than 10 bytes raises ValueError."""
+    parser = TCPCLStreamParser()
+    stream = _v3_stream_bytes() + b"\x11" + b"\x80" * 10 + b"\x01" + b"x"
+    with pytest.raises(ValueError, match="SDNV"):
+        parser.feed(stream)
+
+
+def test_v3_parser_incomplete_sdnv_waits_for_more_bytes() -> None:
+    """A truncated SDNV at end-of-buffer is not an error; parser waits."""
+    sdnv = encode_sdnv(200)
+    assert len(sdnv) == _MULTI_BYTE_SDNV_LEN  # first byte has continuation bit
+    payload = b"y" * 200
+    parser = TCPCLStreamParser()
+    # Feed everything except the final SDNV byte: parser must wait, not error.
+    part1 = _v3_stream_bytes() + b"\x11" + sdnv[:1]
+    parser.feed(part1)
+    packets = _v3_messages(parser.feed(sdnv[1:] + payload))
+    assert len(packets) == 1
+    assert isinstance(packets[0], TCPCLv3DataSegment)
+    assert packets[0].payload == payload
