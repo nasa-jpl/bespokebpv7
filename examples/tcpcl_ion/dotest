@@ -10,21 +10,38 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 REPO_ROOT="$( cd "$SCRIPT_DIR/../.." && pwd )"
 NODE_DIR="$SCRIPT_DIR/node1"
 
-CONFIGFILES=" \
-$NODE_DIR/bench.bprc \
-$NODE_DIR/bench.ionconfig \
-$NODE_DIR/bench.ionrc \
-$NODE_DIR/bench.ionsecrc \
-$NODE_DIR/bench.ipnrc \
-"
-
 # Randomize Port numbers so runners do not overlap
 readarray -t port_nums < <(shuf -i 5001-6000 -n 2)
+OUTDUCT_PORT="${port_nums[0]}"
+INDUCT_PORT="${port_nums[1]}"
+
+ION_STARTED=0
+PORTS_MODIFIED=0
+
+cleanup() {
+    if [ "$ION_STARTED" -eq 1 ]; then
+        echo "Stopping ION..."
+        cd "$NODE_DIR" || true
+        ./ionstop > /dev/null 2>&1
+        ionexit > /dev/null 2>&1
+        ION_STARTED=0
+    fi
+
+    if [ "$PORTS_MODIFIED" -eq 1 ]; then
+        sed -i "s/${OUTDUCT_PORT}/2113/g" "$NODE_DIR/bench.ipnrc" "$NODE_DIR/bench.bprc"
+        sed -i "s/${INDUCT_PORT}/3113/g" "$NODE_DIR/bench.bprc"
+        PORTS_MODIFIED=0
+        echo "Restored ION port numbers (2113, 3113)."
+    fi
+}
+trap cleanup EXIT
+
 # Node 1 modification (Replacing the target port in ION config)
-sed -i "s/2113/${port_nums[0]}/g" "$NODE_DIR/bench.ipnrc"
-sed -i "s/2113/${port_nums[0]}/g" "$NODE_DIR/bench.bprc"
-# Node 2 (client) modification
-sed -i "s/3113/${port_nums[1]}/g" "$NODE_DIR/bench.bprc"
+sed -i "s/2113/${OUTDUCT_PORT}/g" "$NODE_DIR/bench.ipnrc"
+sed -i "s/2113/${OUTDUCT_PORT}/g" "$NODE_DIR/bench.bprc"
+# Node 1 induct modification
+sed -i "s/3113/${INDUCT_PORT}/g" "$NODE_DIR/bench.bprc"
+PORTS_MODIFIED=1
 
 echo "########################################"
 echo "NAME: TCPCL Integration Test"
@@ -40,13 +57,14 @@ export PYTHONPATH="$REPO_ROOT/src:$PYTHONPATH"
 export ION_NODE_LIST_DIR="$SCRIPT_DIR"
 cd "$NODE_DIR"
 ./ionstart > node.stdout 2>&1
+ION_STARTED=1
 
 echo "Waiting for ION to initialize..."
 sleep 2
 
 cd "$SCRIPT_DIR"
 echo "Running TCPCL V&V..."
-$PYTHON_EXE tcpcl_test.py --port ${port_nums[0]}
+$PYTHON_EXE tcpcl_test.py --port "$OUTDUCT_PORT" --ion-port "$INDUCT_PORT"
 TEST_RESULT=$?
 
 if [ $TEST_RESULT -eq 0 ]; then
@@ -57,9 +75,6 @@ else
     RETVAL=1
 fi
 
-echo "Stopping ION..."
-cd "$NODE_DIR"
-./ionstop > /dev/null 2>&1
-ionexit > /dev/null 2>&1
+cleanup
 echo "V&V completed."
 exit $RETVAL
