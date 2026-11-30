@@ -307,6 +307,8 @@ def test_dest_seq_admin_encoding_stable(dest: str, dest_cbor: list[Any]) -> None
     ccs.set_custody_acceptance(
         CTBundleSequence(dest_seq=dest, first_seq_num=5, seq_range=3)
     )
+    # _unstructure() sets ccs.data as a side effect (admin_records.py); the
+    # assertions read that attribute, not the return value.
     ccs._unstructure()
     expected_payload = [
         ccs.record_type,
