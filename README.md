@@ -111,22 +111,20 @@ print(received.bpv7.primary_block.route.source_eid)
 ### Parse a TCPCL Byte Stream
 
 ```python
-from bespokebpv7 import TCPCL, TCPCLStreamParser
-from bespokebpv7.tcpcl_enum import TCPCLv3MessageType
-from bespokebpv7.tcpcl_messages import TCPCLv3Keepalive
+from bespokebpv7 import TCPCLStreamParser, TCPCLv3ContactHeader, TCPCLv3Keepalive
 
-keepalive = TCPCL()
-keepalive.message = TCPCLv3Keepalive()
-keepalive.version = TCPCLv3Keepalive.version
-keepalive.message_type = TCPCLv3MessageType.KEEPALIVE
-incoming_bytes = bytes(keepalive)
+# A v3 stream starts with a contact header; both peers send one.
+header = TCPCLv3ContactHeader(flags=0x01, keepalive_interval=60, local_eid="ipn:3.0")
+keepalive = TCPCLv3Keepalive()
+incoming_bytes = bytes(header) + bytes(keepalive)
 
 parser = TCPCLStreamParser()
 # Feed bytes as they arrive off the socket; a single feed() call may
-# return zero, one, or many fully-reassembled TCPCL packets.
+# return zero, one, or many fully-reassembled packets. v3 streams yield
+# the contact header once, then bare message instances.
 packets = parser.feed(incoming_bytes)
 for packet in packets:
-    print(packet.message)
+    print(packet)
 ```
 
 ## Documentation
