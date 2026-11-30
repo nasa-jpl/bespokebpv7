@@ -1,21 +1,38 @@
 # TCP Convergence Layer (TCPCL)
 
 The `tcpcl` module provides tools for parsing and creating TCP Convergence
-Layer packets as defined in RFC 7242 and RFC 9174.
+Layer packets as defined in RFC 7242 (TCPCL v3) and RFC 9174 (TCPCL v4).
 
 ## Constants
 
 ### `MAGIC`
 
-A byte string sentinel (`b"dtn!"`) used to identify the start of a TCPCL packet
-in a byte stream.
+A byte string sentinel (`b"dtn!"`) used to identify the start of a TCPCL
+stream. It is the first four bytes of both the v3 contact header and every
+v4 packet.
+
+### `TCPCL_HEADER_SIZE`
+
+`10` — the fixed size of a v4 frame's `MAGIC` + version + length + type
+header.
+
+### `MAX_TRANSFER_BUFFER_SIZE`
+
+64 MiB cap on the in-progress multi-segment reassembly buffer.
+
+### `MAX_CONTACT_HEADER_SIZE`
+
+64 KiB cap on the v3 contact-header buffer; a peer advertising a larger
+SDNV EID length is treated as malformed.
 
 ## Data Structures
 
 ### `MESSAGE_MAP`
 
 A dictionary used to map a combination of TCPCL version and message type
-to its corresponding message class.
+to its corresponding message class. **Contains v4 entries only** — v3
+dispatch happens inside `TCPCLStreamParser` on the one-byte type nibble,
+and the v3 contact header is not a message, so neither appears here.
 
 **Type:** `dict[tuple[TCPCLVersion, int], type[TCPCLMessage]]`
 
@@ -23,8 +40,11 @@ to its corresponding message class.
 
 ### `TCPCL`
 
-The `TCPCL` class encapsulates a TCPCL packet and handles version-based
+The `TCPCL` class encapsulates a TCPCL v4 packet and handles version-based
 dispatch to specific message types. It extends `dpkt.Packet`.
+
+RFC 7242 v3 has no per-message framing, so v3 traffic is not representable
+as a `TCPCL` packet; use `TCPCLStreamParser` for v3 streams.
 
 #### Attributes
 
@@ -39,7 +59,8 @@ dispatch to specific message types. It extends `dpkt.Packet`.
   version and message attributes.
 - `unpack(buf: bytes)`: Unpacks raw bytes into a `TCPCL` packet. Validates the
   `MAGIC` sentinel, version, and length. Raises `ValueError` if the buffer is
-  too short or the format is invalid.
+  too short, the format is invalid, or a v3 buffer is supplied (use
+  `TCPCLStreamParser` for v3).
 - `__bytes__()`: Serializes the `TCPCL` packet back into bytes. Performs a
   reverse lookup in `MESSAGE_MAP` to determine the message type. Raises
   `AttributeError` if the version or type cannot be determined.
@@ -51,17 +72,34 @@ dispatch to specific message types. It extends `dpkt.Packet`.
 
 ### `TCPCLStreamParser`
 
-A helper class designed to extract `TCPCL` packets from a continuous byte
-stream, handling partial packets and split-packet recovery.
+A helper class designed to extract TCPCL messages from a continuous byte
+stream, handling partial messages and split-packet recovery.
+
+The parser auto-detects the version from the first bytes: `dtn!` + `0x03`
+selects v3 (contact header first, then bare one-byte-header messages);
+`dtn!` + `0x04` selects v4 (fixed 10-byte header per packet, resynchronized
+on `MAGIC`). Anything else raises `ValueError`.
+
+V3 parse errors are fatal: the parser raises `ValueError` (carrying the
+byte offset and offending byte) and does not attempt to resynchronize. The
+caller must discard the parser and tear down the connection. V4 keeps its
+historical behavior of silently skipping undecodable frames.
 
 #### Attributes
 
 - `buffer` (`bytearray`): An internal buffer that stores incoming data until a
-  complete packet can be parsed.
+  complete message can be parsed.
 
 #### Methods
 
-- `feed(data: bytes) -> list[TCPCL]`: Appends new data to the internal buffer
-  and attempts to extract all complete `TCPCL` packets. It searches for the
-  `MAGIC` sentinel and verifies the length header before attempting to unpack.
-  Returns a list of successfully parsed `TCPCL` instances.
+- `feed(data: bytes) -> list[TCPCL | TCPCLMessage | TCPCLv3ContactHeader]`:
+  Appends new data to the internal buffer and attempts to extract all complete
+  messages. Returns a list of successfully parsed objects.
+
+  - v4 streams yield `TCPCL` instances (one per framed packet).
+  - v3 streams yield the `TCPCLv3ContactHeader` once, followed by bare v3
+    message instances (e.g. `TCPCLv3DataSegment`, `TCPCLv3DataAck`,
+    `TCPCLv3Keepalive`). Callers must `isinstance`-check.
+
+  Splits that land mid-message are fine; the parser waits for the rest of
+  the bytes.
