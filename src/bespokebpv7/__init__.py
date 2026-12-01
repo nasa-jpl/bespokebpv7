@@ -49,7 +49,7 @@ from bespokebpv7.bpv7 import BPv7
 from bespokebpv7.bundle_params import EndpointID
 from bespokebpv7.ltp import LTP
 from bespokebpv7.segment_enum import CancelReasonCode, LTPSegmentType
-from bespokebpv7.tcpcl import TCPCL, TCPCLStreamParser
+from bespokebpv7.tcpcl import TCPCLStreamParser, TCPCLv4
 from bespokebpv7.tcpcl_enum import (
     TCPCLv3ContactFlags,
     TCPCLv3MessageType,
@@ -65,10 +65,15 @@ from bespokebpv7.tcpcl_messages import (
     TCPCLv3Length,
     TCPCLv3RefuseBundle,
     TCPCLv3Shutdown,
+    TCPCLv4ContactHeader,
     TCPCLv4Keepalive,
+    TCPCLv4MsgReject,
     TCPCLv4SessInit,
+    TCPCLv4SessionExtensionItem,
     TCPCLv4SessTerm,
+    TCPCLv4TransferExtensionItem,
     TCPCLv4XferAck,
+    TCPCLv4XferRefuse,
     TCPCLv4XferSegment,
 )
 from bespokebpv7.utils import DTN_EPOCH, calculate_crc, format_eid, parse_eid_string
@@ -76,7 +81,6 @@ from bespokebpv7.utils import DTN_EPOCH, calculate_crc, format_eid, parse_eid_st
 __all__ = [
     "DTN_EPOCH",
     "LTP",
-    "TCPCL",
     "BPv7",
     "BlockFlags",
     "BlockType",
@@ -98,11 +102,17 @@ __all__ = [
     "TCPCLv3MessageType",
     "TCPCLv3RefuseBundle",
     "TCPCLv3Shutdown",
+    "TCPCLv4",
+    "TCPCLv4ContactHeader",
     "TCPCLv4Keepalive",
     "TCPCLv4MessageType",
+    "TCPCLv4MsgReject",
     "TCPCLv4SessInit",
     "TCPCLv4SessTerm",
+    "TCPCLv4SessionExtensionItem",
+    "TCPCLv4TransferExtensionItem",
     "TCPCLv4XferAck",
+    "TCPCLv4XferRefuse",
     "TCPCLv4XferSegment",
     "calculate_crc",
     "format_eid",

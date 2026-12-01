@@ -52,12 +52,12 @@ known, to insert or modify the bundle string directly. This is more difficult
 because it requires knowledge of the byte structure and is fragile to changes
 in other bundle parameters.
 
-## TCPCL Testing
+## TCPCLv3 Testing
 
-Run [./dotest](tcpcl_ion/dotest) to execute the TCPCL ION test scenario, which
+Run [./dotest](tcpcl_ion/dotest) to execute the TCPCLv3 ION test scenario, which
 leverages [tcpcl_test.py](tcpcl_ion/tcpcl_test.py) for validation. The test
-sends bundles over TCPCL (RFC 7242 / RFC 9174) to an ION node and verifies the
-bundles are received correctly, exercising the TCPCL framing, stream parsing,
+sends bundles over TCPCLv3 (RFC 7242) to an ION node and verifies the
+bundles are received correctly, exercising the TCPCLv3 framing, stream parsing,
 and BPv7 extraction logic in *bespokebpv7* against a real ION deployment.
 
 ## Simulate Man in the Middle Attack

@@ -108,7 +108,7 @@ received = LTP(raw)
 print(received.bpv7.primary_block.route.source_eid)
 ```
 
-### Parse a TCPCL Byte Stream
+### Parse a TCPCLv3 Byte Stream
 
 ```python
 from bespokebpv7 import TCPCLStreamParser, TCPCLv3ContactHeader, TCPCLv3Keepalive
@@ -122,6 +122,23 @@ parser = TCPCLStreamParser()
 # Feed bytes as they arrive off the socket; a single feed() call may
 # return zero, one, or many fully-reassembled packets. v3 streams yield
 # the contact header once, then bare message instances.
+packets = parser.feed(incoming_bytes)
+for packet in packets:
+    print(packet)
+```
+
+### Parse a TCPCLv4 Byte Stream
+
+```python
+from bespokebpv7 import TCPCLStreamParser
+
+# A v4 stream starts with the 6-octet contact header (magic, version 0x04,
+# flags). The KEEPALIVE message is the single type octet 0x04 (RFC 9174,
+# Section 8.5, Table 14).
+incoming_bytes = b"dtn!\x04\x00" + b"\x04"
+
+parser = TCPCLStreamParser()
+# v4 messages are not self-delimiting, so feed the stream through the parser.
 packets = parser.feed(incoming_bytes)
 for packet in packets:
     print(packet)

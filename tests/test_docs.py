@@ -82,9 +82,9 @@ def test_readme_quickstart_snippets_execute() -> None:
     text = TOP_README.read_text()
     blocks = PYTHON_FENCE_RE.findall(text)
     assert len(blocks) >= MIN_QUICKSTART_SNIPPETS, (
-        "expected BPv7, LTP, and TCPCL Quickstart snippets"
+        "BPv7, LTP, and TCPCL stream-parser Quickstart snippets"
     )
 
     for block in blocks:
         namespace: dict[str, object] = {}
-        exec(block, namespace)  # ruff: ignore[exec-builtin]
+        exec(block, namespace)  # ruff: ignore[exec]
