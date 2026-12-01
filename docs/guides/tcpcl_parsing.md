@@ -54,14 +54,14 @@ After the contact header, each v3 message is:
 
 The high nibble is the message type; the low nibble carries flags:
 
-| Type nibble | Message        | Body |
-|-------------|----------------|------|
-| `0x1`       | DATA_SEGMENT   | `0x1` `S<<1|E` + SDNV data length + data |
-| `0x2`       | ACK_SEGMENT    | `0x20` + SDNV cumulative acknowledged byte count |
-| `0x3`       | REFUSE_BUNDLE  | `0x3` + 1 nibble reason code (`0x30 | code`) |
-| `0x4`       | KEEPALIVE      | none (exactly `0x40`) |
-| `0x5`       | SHUTDOWN       | `0x50 | R<<1 | D` + [1-byte reason if R] + [SDNV delay if D] |
-| `0x6`       | LENGTH         | `0x60` + SDNV total bundle length |
+| Type nibble | Message       | Body                                                         |
+| ----------- | ------------- | ------------------------------------------------------------ |
+| `0x1`       | DATA_SEGMENT  | `0x1` `S<<1 + E` + SDNV data length + data                   |
+| `0x2`       | ACK_SEGMENT   | `0x20` + SDNV cumulative acknowledged byte count             |
+| `0x3`       | REFUSE_BUNDLE | `0x3` + 1 nibble reason code (`0x30 + code`)                 |
+| `0x4`       | KEEPALIVE     | none (exactly `0x40`)                                        |
+| `0x5`       | SHUTDOWN      | `0x50 + R<<1 + D` + [1-byte reason if R] + [SDNV delay if D] |
+| `0x6`       | LENGTH        | `0x60` + SDNV total bundle length                            |
 
 Key points:
 
