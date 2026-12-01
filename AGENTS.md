@@ -58,10 +58,15 @@ cd examples/<dir> && ./dotest  # Run specific example tests
 - `segments.py`: `LTPSegment`, `DataSegment`, `ReportAckSegment`, `CancelSegment`.
 - `segment_enum.py`: `LTPSegmentType`, `CancelReasonCode`.
 
-**TCPCL (TCP Convergence Layer)**
-- `tcpcl.py`: `TCPCL` packet and `TCPCLStreamParser`.
-- `tcpcl_messages.py`: `TCPCLMessage` hierarchy (v3/v4) and embedded BPv7 extraction.
-- `tcpcl_enum.py`: `TCPCLVersion`, `TCPCLv3MessageType`, `TCPCLv4MessageType`.
+**TCPCLv3 (TCP Convergence Layer, RFC 7242)**
+- `tcpcl.py`: `TCPCLStreamParser` (version detection and v3 framing).
+- `tcpcl_messages.py`: v3 message classes (`TCPCLv3ContactHeader`, `TCPCLv3DataSegment`, `TCPCLv3DataAck`, `TCPCLv3RefuseBundle`, `TCPCLv3Keepalive`, `TCPCLv3Shutdown`, `TCPCLv3Length`) and embedded BPv7 extraction.
+- `tcpcl_enum.py`: `TCPCLVersion`, `TCPCLv3MessageType`, `TCPCLv3ContactFlags`.
+
+**TCPCLv4 (TCP Convergence Layer, RFC 9174)**
+- `tcpcl.py`: `TCPCLv4` element packet and `TCPCLStreamParser` (v4 framing).
+- `tcpcl_messages.py`: v4 message classes (`TCPCLv4ContactHeader`, `TCPCLv4SessInit`, `TCPCLv4SessTerm`, `TCPCLv4Keepalive`, `TCPCLv4XferSegment`, `TCPCLv4XferAck`, `TCPCLv4XferRefuse`, `TCPCLv4MsgReject`) and embedded BPv7 extraction.
+- `tcpcl_enum.py`: `TCPCLv4MessageType`, `TCPCLv4XferFlags`, `TCPCLv4SessTermReason`, and related v4 enums.
 
 **Utilities**
 - `utils.py`: EID formatting, CRC calculation, CBOR conversion, and SDNV encoding/decoding.

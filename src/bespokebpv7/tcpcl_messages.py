@@ -23,7 +23,7 @@
 
   File: tcpcl_messages.py
   Description:
-            Hierarchy of TCPCL message types for v3 and v4.
+            Hierarchy of TCPCLv3/TCPCLv4 message types.
             Python 3.12.11
 
 Copyright 2025, by the California Institute of Technology. United States
@@ -46,7 +46,16 @@ from typing import Any, ClassVar, NoReturn
 import dpkt  # type: ignore[import-untyped]
 
 from bespokebpv7.bpv7 import BPv7
-from bespokebpv7.tcpcl_enum import TCPCLVersion
+from bespokebpv7.tcpcl_enum import (
+    TCPCLv4ContactFlags,
+    TCPCLv4MsgRejectReason,
+    TCPCLv4SessionExtItemFlags,
+    TCPCLv4SessTermFlags,
+    TCPCLv4SessTermReason,
+    TCPCLv4TransferExtItemFlags,
+    TCPCLv4XferRefuseReason,
+    TCPCLVersion,
+)
 from bespokebpv7.utils import encode_sdnv
 
 # RFC 9174 Sec 5.2.2: 1 flags byte + 8-byte Transfer ID. The Data length
@@ -56,11 +65,25 @@ TCPCLV4_DATA_SEG_HEADER_SIZE = 9
 # RFC 9174 Sec 5.2.3: 1 flags byte + 8-byte Transfer ID + 8-byte
 # Acknowledged length.
 TCPCLV4_XFER_ACK_HEADER_SIZE = 17
+# RFC 9174 Sec 4.2, Figure 16: 4-byte "dtn!" magic + 1-byte version +
+# 1-byte flags.
+TCPCLV4_CONTACT_HEADER_SIZE = 6
+# RFC 9174 Sec 4.6, Figure 19: fixed part of SESS_INIT before the
+# variable-length Node ID (2 keepalive + 8 Segment MRU + 8 Transfer MRU
+# + 2 Node ID Length).
+TCPCLV4_SESS_INIT_FIXED_SIZE = 20
+
+MAX_UINT16 = 0xFFFF
+MAX_UINT32 = 0xFFFFFFFF
+MAX_UINT64 = 0xFFFFFFFFFFFFFFFF
 
 _MAX_SDNV_LEN = 10
 MAX_UINT8 = 0xFF
 MAX_KEEPALIVE_INTERVAL = 0xFFFF
 MAX_REASON_CODE = 0x0F
+SESS_TERM_LEN = 2
+MSG_REJECT_LEN = 2
+XFER_REFUSE_LEN = 9
 
 
 def _scan_sdnv(buf: bytes | bytearray, offset: int) -> tuple[int, int] | None:
@@ -122,21 +145,27 @@ def _raise_v3(cls: str, buf: bytes | bytearray, offset: int, detail: str) -> NoR
     raise ValueError(msg)
 
 
+def _raise_v4(cls: str, buf: bytes | bytearray, offset: int, detail: str) -> NoReturn:
+    byte = buf[offset] if offset < len(buf) else 0
+    msg = f"TCPCLv4 {cls} at offset {offset} (byte 0x{byte:02x}): {detail}"
+    raise ValueError(msg)
+
+
 class TCPCLMessage(dpkt.Packet):  # type: ignore[misc]
-    """Base class for all TCPCL messages."""
+    """Base class for all TCPCLv3/TCPCLv4 messages."""
 
     def update_length(self) -> None:
         """Update the message length field before serialization."""
 
 
 class TCPCLv3Message(TCPCLMessage):
-    """Base class for TCPCL v3 messages."""
+    """Base class for TCPCLv3 messages."""
 
     version = TCPCLVersion.V3
 
 
 class TCPCLv3ContactHeader(dpkt.Packet):  # type: ignore[misc]
-    """TCPCL v3 contact header (RFC 7242, Section 4.1, Figure 3).
+    """TCPCLv3 contact header (RFC 7242, Section 4.1, Figure 3).
 
     Sent by both peers at the start of a v3 session. Wire format::
 
@@ -153,7 +182,7 @@ class TCPCLv3ContactHeader(dpkt.Packet):  # type: ignore[misc]
     FIXED_LEN = 8  # 4 magic + 1 version + 1 flags + 2 keepalive
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 contact header."""
+        """Initialize a TCPCLv3 contact header."""
         # Defaults precede super().__init__: dpkt decodes a positional buffer
         # inside super and applies keyword arguments in the no-buffer path, so
         # any value set here is replaced by a decoded or passed value.
@@ -248,7 +277,7 @@ class TCPCLv3ContactHeader(dpkt.Packet):  # type: ignore[misc]
 
 
 class TCPCLv3DataSegment(TCPCLv3Message):
-    """TCPCL v3 Data Segment message (RFC 7242, Section 5.2).
+    """TCPCLv3 Data Segment message (RFC 7242, Section 5.2).
 
     Wire format: ``0x10 | (S << 1) | E`` followed by the SDNV-encoded
     data length and the bundle data. The low nibble of the flags byte holds
@@ -262,7 +291,7 @@ class TCPCLv3DataSegment(TCPCLv3Message):
     TYPE_NIBBLE = 0x1
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Data Segment message.
+        """Initialize a TCPCLv3 Data Segment message.
 
         Accepts the same arguments as the parent ``TCPCLv3Message``;
         ``s_flag``, ``e_flag``, ``payload``, and ``bpv7`` default before
@@ -276,7 +305,7 @@ class TCPCLv3DataSegment(TCPCLv3Message):
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v3 Data Segment.
+        """Unpack raw bytes into a TCPCLv3 Data Segment.
 
         Raises:
             ValueError: Buffer too short, truncated SDNV, wrong type nibble,
@@ -350,7 +379,7 @@ class TCPCLv3DataSegment(TCPCLv3Message):
 
 
 class TCPCLv3DataAck(TCPCLv3Message):
-    """TCPCL v3 Ack Segment message (RFC 7242, Section 5.3).
+    """TCPCLv3 Ack Segment message (RFC 7242, Section 5.3).
 
     Wire format: ``0x20`` followed by the SDNV-encoded cumulative number
     of bytes acknowledged. The cumulative length is expected to be
@@ -361,12 +390,12 @@ class TCPCLv3DataAck(TCPCLv3Message):
     TYPE_NIBBLE = 0x2
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Ack message."""
+        """Initialize a TCPCLv3 Ack message."""
         self.acknowledged_length = 0
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v3 Ack message.
+        """Unpack raw bytes into a TCPCLv3 Ack message.
 
         Raises:
             ValueError: Buffer too short, truncated SDNV, wrong type nibble,
@@ -412,7 +441,7 @@ class TCPCLv3DataAck(TCPCLv3Message):
 
 
 class TCPCLv3RefuseBundle(TCPCLv3Message):
-    """TCPCL v3 Refuse Bundle message (RFC 7242, Section 5.4).
+    """TCPCLv3 Refuse Bundle message (RFC 7242, Section 5.4).
 
     Wire format: ``0x30 | reason_code`` where the reason code occupies the
     low nibble. Codes: 0x0 unknown, 0x1 complete, 0x2 resources exhausted,
@@ -422,12 +451,12 @@ class TCPCLv3RefuseBundle(TCPCLv3Message):
     TYPE_NIBBLE = 0x3
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Refuse Bundle message."""
+        """Initialize a TCPCLv3 Refuse Bundle message."""
         self.reason_code = 0
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v3 Refuse Bundle message.
+        """Unpack raw bytes into a TCPCLv3 Refuse Bundle message.
 
         Raises:
             ValueError: Buffer too short, wrong type nibble, or trailing bytes.
@@ -468,7 +497,7 @@ class TCPCLv3RefuseBundle(TCPCLv3Message):
 
 
 class TCPCLv3Keepalive(TCPCLv3Message):
-    """TCPCL v3 Keepalive message (RFC 7242, Section 5.6).
+    """TCPCLv3 Keepalive message (RFC 7242, Section 5.6).
 
     Wire format: single byte ``0x40``. Reserved low-nibble bits are ignored
     on receipt.
@@ -477,7 +506,7 @@ class TCPCLv3Keepalive(TCPCLv3Message):
     TYPE_NIBBLE = 0x4
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Keepalive message."""
+        """Initialize a TCPCLv3 Keepalive message."""
         self.payload = b""
         super().__init__(*args, **kwargs)
 
@@ -517,7 +546,7 @@ class TCPCLv3Keepalive(TCPCLv3Message):
 
 
 class TCPCLv3Shutdown(TCPCLv3Message):
-    """TCPCL v3 Shutdown message (RFC 7242, Section 6.1).
+    """TCPCLv3 Shutdown message (RFC 7242, Section 6.1).
 
     Wire format: ``0x50 | (R << 1) | D`` where the optional 1-byte reason
     code follows when R (0x02) is set, and the optional SDNV reconnection
@@ -536,13 +565,13 @@ class TCPCLv3Shutdown(TCPCLv3Message):
     }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Shutdown message."""
+        """Initialize a TCPCLv3 Shutdown message."""
         self.reason: int | None = None
         self.reconnection_delay: int | None = None
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v3 Shutdown message.
+        """Unpack raw bytes into a TCPCLv3 Shutdown message.
 
         Raises:
             ValueError: Buffer too short, wrong type nibble, truncated
@@ -616,7 +645,7 @@ class TCPCLv3Shutdown(TCPCLv3Message):
 
 
 class TCPCLv3Length(TCPCLv3Message):
-    """TCPCL v3 Length message (RFC 7242, Section 5.5).
+    """TCPCLv3 Length message (RFC 7242, Section 5.5).
 
     Wire format: ``0x60`` followed by the SDNV-encoded total bundle
     length. Only legal when the LENGTH_REQUEST flag was negotiated in the
@@ -627,12 +656,12 @@ class TCPCLv3Length(TCPCLv3Message):
     TYPE_NIBBLE = 0x6
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v3 Length message."""
+        """Initialize a TCPCLv3 Length message."""
         self.bundle_length = 0
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v3 Length message.
+        """Unpack raw bytes into a TCPCLv3 Length message.
 
         Raises:
             ValueError: Buffer too short, wrong type nibble, truncated
@@ -677,23 +706,403 @@ class TCPCLv3Length(TCPCLv3Message):
         return bytes([self.TYPE_NIBBLE << 4]) + encode_sdnv(self.bundle_length)
 
 
+class TCPCLv4ContactHeader(dpkt.Packet):  # type: ignore[misc]
+    """TCPCLv4 contact header (RFC 9174, Section 4.2, Figure 16).
+
+    Sent by both peers at the start of a v4 session. Wire format::
+
+        "dtn!" | 0x04 | flags(1)
+
+    This is a fixed 6-octet element; it is not a ``TCPCLv4Message`` and
+    carries no message type. ``CAN_TLS`` (0x01) is the only assigned flag;
+    all reserved flag bits SHALL be sent as 0 and ignored on receipt
+    (Section 4.2, Table 1). On serialization, only the assigned bits are
+    emitted.
+    """
+
+    MAGIC = b"dtn!"
+    VERSION = 0x04
+    FIXED_LEN = TCPCLV4_CONTACT_HEADER_SIZE
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize a TCPCLv4 contact header."""
+        self.flags: int = 0
+        super().__init__(*args, **kwargs)
+
+    def unpack(self, buf: bytes) -> None:
+        """Unpack raw bytes into the contact header.
+
+        Raises ``ValueError`` on bad magic, unsupported version, wrong
+        length, or trailing bytes.
+
+        """
+        if len(buf) < self.FIXED_LEN:
+            _raise_v4(
+                "ContactHeader",
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"buffer too short for contact header "
+                f"({len(buf)} of {self.FIXED_LEN} bytes)",
+            )
+        if buf[:4] != self.MAGIC:
+            _raise_v4(
+                "ContactHeader", buf, 0, f"bad magic {buf[:4]!r}, expected b'dtn!'"
+            )
+        if buf[4] != self.VERSION:
+            _raise_v4(
+                "ContactHeader",
+                buf,
+                4,
+                f"unsupported version 0x{buf[4]:02x}, expected 0x04",
+            )
+        if len(buf) > self.FIXED_LEN:
+            _raise_v4(
+                "ContactHeader",
+                buf,
+                self.FIXED_LEN,
+                f"{len(buf) - self.FIXED_LEN} trailing bytes after contact header",
+            )
+        # Reserved flag bits are ignored on receipt (RFC 9174 Sec 4.2).
+        self.flags = buf[5]
+
+    def __bytes__(self) -> bytes:
+        """Serialize the contact header back into bytes.
+
+        Returns:
+            byte string of the contact header with reserved flag bits
+            cleared (RFC 9174 Sec 4.2)
+
+        Raises:
+            ValueError: If flags is outside 0-255.
+
+        """
+        if not 0 <= self.flags <= MAX_UINT8:
+            msg = f"flags {self.flags} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        mask = int(TCPCLv4ContactFlags.CAN_TLS)
+        return self.MAGIC + bytes([self.VERSION, self.flags & mask])
+
+    @property
+    def can_tls(self) -> bool:
+        """True if the CAN_TLS flag is set (RFC 9174, Table 1)."""
+        return bool(self.flags & int(TCPCLv4ContactFlags.CAN_TLS))
+
+
+class _TCPCLv4ExtensionItem(dpkt.Packet):  # type: ignore[misc]
+    """Base class for TCPCLv4 extension item TLV containers.
+
+    Wire format (Figures 20 and 25)::
+
+        Item Flags (U8) | Item Type (U16) | Item Length (U16) |
+        Item Value (variable)
+
+    Flags, type, length, and value are all preserved verbatim so that
+    items unknown to the implementation round-trip byte-exact. The
+    reserved flag bits are carried through unchanged (the peer's
+    CRITICAL indication must survive a decode/encode cycle).
+    """
+
+    FLAG_ENUM: ClassVar[type[Any]]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize an extension item."""
+        self.flags: int = 0
+        self.item_type: int = 0
+        self.item_value: bytes = b""
+        super().__init__(*args, **kwargs)
+
+    @property
+    def critical(self) -> bool:
+        """True if the CRITICAL flag is set (RFC 9174, Tables 3 and 7)."""
+        return bool(self.flags & 0x01)
+
+    @property
+    def item_length(self) -> int:
+        """Declared Item Length (derived from ``item_value``)."""
+        return len(self.item_value)
+
+    def unpack(self, buf: bytes) -> None:
+        """Unpack raw bytes into an extension item.
+
+        Raises ``ValueError`` when the buffer is too short, the declared
+        Item Length disagrees with the remaining bytes, or trailing bytes
+        remain.
+
+        """
+        cls = type(self).__name__
+        hdr = 5
+        if len(buf) < hdr:
+            _raise_v4(
+                cls,
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"buffer too short for extension item header "
+                f"({len(buf)} of {hdr} bytes)",
+            )
+        self.flags = buf[0]
+        self.item_type = struct.unpack(">H", buf[1:3])[0]
+        item_length = struct.unpack(">H", buf[3:5])[0]
+        value_end = hdr + item_length
+        if len(buf) < value_end:
+            _raise_v4(
+                cls,
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"truncated item value, declared {item_length} bytes, "
+                f"only {len(buf) - hdr} available",
+            )
+        if len(buf) > value_end:
+            _raise_v4(
+                cls,
+                buf,
+                value_end,
+                f"{len(buf) - value_end} trailing bytes after extension item",
+            )
+        self.item_value = buf[hdr:value_end]
+
+    def __bytes__(self) -> bytes:
+        """Serialize the extension item back into bytes.
+
+        Returns:
+            byte string of the extension item
+
+        Raises:
+            ValueError: If field values are out of range.
+
+        """
+        cls = type(self).__name__
+        if not 0 <= self.flags <= MAX_UINT8:
+            msg = f"{cls} flags {self.flags} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        if not 0 <= self.item_type <= MAX_UINT16:
+            msg = f"{cls} item_type {self.item_type} out of range (0-{MAX_UINT16})"
+            raise ValueError(msg)
+        if len(self.item_value) > MAX_UINT16:
+            msg = (
+                f"{cls} item_value of {len(self.item_value)} bytes exceeds "
+                f"the 65535-byte Item Length field"
+            )
+            raise ValueError(msg)
+        return (
+            bytes([self.flags])
+            + struct.pack(">H H", self.item_type, len(self.item_value))
+            + self.item_value
+        )
+
+    def __eq__(self, other: object) -> bool:
+        """Compare two extension items by their wire-relevant fields.
+
+        Returns:
+            True when both operands are extension items with equal wire
+            fields.
+
+        """
+        if not isinstance(other, _TCPCLv4ExtensionItem):
+            return NotImplemented
+        return (
+            self.flags == other.flags
+            and self.item_type == other.item_type
+            and self.item_value == other.item_value
+        )
+
+    def __hash__(self) -> int:
+        """Hash on the wire-relevant fields.
+
+        Returns:
+            Hash of the flags, item type, and item value.
+
+        """
+        return hash((self.flags, self.item_type, self.item_value))
+
+
+class TCPCLv4SessionExtensionItem(_TCPCLv4ExtensionItem):
+    """TCPCLv4 Session Extension Item (RFC 9174, Section 4.8, Figure 20).
+
+    Carried in the Session Extension Items list of SESS_INIT. ``CRITICAL``
+    (0x01) indicates the receiving peer must handle the item (Table 3);
+    the codec does not act on it. Unknown item types round-trip
+    byte-exact.
+    """
+
+    FLAG_ENUM = TCPCLv4SessionExtItemFlags
+
+
+class TCPCLv4TransferExtensionItem(_TCPCLv4ExtensionItem):
+    """TCPCLv4 Transfer Extension Item (RFC 9174, Section 5.2.5, Figure 25).
+
+    Carried in the Transfer Extension Items list of an XFER_SEGMENT with
+    the START flag set. ``CRITICAL`` (0x01) indicates the receiving peer
+    must handle the item (Table 7); the codec does not act on it.
+    Unknown item types round-trip byte-exact.
+    """
+
+    FLAG_ENUM = TCPCLv4TransferExtItemFlags
+
+
+def _walk_transfer_ext_items(buf: bytes, base_offset: int) -> None:
+    """Check that each Transfer Extension Item stays inside its list.
+
+    Walks the Item Flags, Item Type, and Item Length fields (Figure 25) and
+    rejects any item whose declared Item Length runs past the end of the
+    list. RFC 9174 Sec 5.2.2 treats such a segment as a failed reception.
+    A truncated item header or overrunning Item Length raises ``ValueError``
+    naming the item offset.
+
+    """
+    offset = 0
+    while offset < len(buf):
+        hdr = 5
+        if len(buf) - offset < hdr:
+            _raise_v4(
+                "XferSegment",
+                buf,
+                base_offset + offset,
+                f"truncated Transfer Extension Item header at offset "
+                f"{base_offset + offset}",
+            )
+        item_len = struct.unpack(">H", buf[offset + 3 : offset + 5])[0]
+        item_end = offset + hdr + item_len
+        if item_end > len(buf):
+            _raise_v4(
+                "XferSegment",
+                buf,
+                base_offset + offset,
+                f"Transfer Extension Item at offset {base_offset + offset} "
+                f"declares {item_len} value bytes, only "
+                f"{len(buf) - offset - hdr} available",
+            )
+        offset = item_end
+
+
 class TCPCLv4Message(TCPCLMessage):
-    """Base class for TCPCL v4 messages."""
+    """Base class for TCPCLv4 messages."""
 
     version = TCPCLVersion.V4
 
 
 class TCPCLv4SessInit(TCPCLv4Message):
-    """TCPCL v4 Session Initialization message."""
+    """TCPCLv4 Session Initialization message (RFC 9174, Section 4.6).
+
+    Wire format (Figure 19)::
+
+        Keepalive Interval (U16) | Segment MRU (U64) | Transfer MRU (U64) |
+        Node ID Length (U16) | Node ID Data (variable) |
+        Session Extension Items Length (U32) | Session Extension Items (var.)
+
+    The Node ID is kept as raw bytes; ``node_id_str`` is a display-only,
+    best-effort UTF-8 decode and carries no validity guarantee. Unknown
+    session extension items are parsed and re-serialized verbatim.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v4 Session Initialization message."""
+        """Initialize a TCPCLv4 Session Initialization message."""
+        self.keepalive_interval: int = 0
+        self.segment_mru: int = 0
+        self.transfer_mru: int = 0
+        self.node_id: bytes = b""
+        self.session_extension_items: list[TCPCLv4SessionExtensionItem] = []
         super().__init__(*args, **kwargs)
-        self.payload = b""
+
+    @property
+    def node_id_str(self) -> str:
+        """Node ID decoded as UTF-8 (best-effort, display-only)."""
+        return self.node_id.decode("utf-8", errors="replace")
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into the session init message payload."""
-        self.payload = buf
+        """Unpack raw bytes into the session init message.
+
+        Raises ``ValueError`` when the buffer is too short, the declared
+        Node ID or Session Extension Items Length disagrees with the
+        remaining bytes, or trailing bytes remain.
+
+        """
+        cls = "SessInit"
+        if len(buf) < TCPCLV4_SESS_INIT_FIXED_SIZE:
+            _raise_v4(
+                cls,
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"buffer too short for SESS_INIT fixed fields "
+                f"({len(buf)} of {TCPCLV4_SESS_INIT_FIXED_SIZE} bytes)",
+            )
+        self.keepalive_interval = struct.unpack(">H", buf[0:2])[0]
+        self.segment_mru = struct.unpack(">Q", buf[2:10])[0]
+        self.transfer_mru = struct.unpack(">Q", buf[10:18])[0]
+        node_id_len = struct.unpack(">H", buf[18:20])[0]
+        offset = 20
+        node_id_end = offset + node_id_len
+        if len(buf) < node_id_end:
+            _raise_v4(
+                cls,
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"truncated Node ID, declared {node_id_len} bytes, "
+                f"only {len(buf) - offset} available",
+            )
+        self.node_id = buf[offset:node_id_end]
+        offset = node_id_end
+        if len(buf) < offset + 4:
+            _raise_v4(
+                cls,
+                buf,
+                len(buf) - 1 if buf else 0,
+                f"buffer too short for Session Extension Items Length "
+                f"({len(buf) - offset} of 4 bytes)",
+            )
+        ext_items_len = struct.unpack(">I", buf[offset : offset + 4])[0]
+        ext_items_start = offset + 4
+        ext_items_end = ext_items_start + ext_items_len
+        if len(buf) != ext_items_end:
+            if len(buf) < ext_items_end:
+                detail = (
+                    f"truncated Session Extension Items, declared "
+                    f"{ext_items_len} bytes, only {len(buf) - ext_items_start} "
+                    f"available"
+                )
+                offset = len(buf) - 1 if buf else 0
+            else:
+                detail = (
+                    f"{len(buf) - ext_items_end} trailing bytes after Session "
+                    f"Extension Items"
+                )
+                offset = ext_items_end
+            _raise_v4(cls, buf, offset, detail)
+        self.session_extension_items = self._parse_extension_items(
+            buf[ext_items_start:ext_items_end], ext_items_start
+        )
+
+    @staticmethod
+    def _parse_extension_items(
+        buf: bytes, base_offset: int
+    ) -> list[TCPCLv4SessionExtensionItem]:
+        items: list[TCPCLv4SessionExtensionItem] = []
+        offset = 0
+        while offset < len(buf):
+            hdr = 5
+            if len(buf) - offset < hdr:
+                _raise_v4(
+                    "SessInit",
+                    buf,
+                    base_offset + offset,
+                    f"truncated Session Extension Item header at offset "
+                    f"{base_offset + offset}",
+                )
+            item_len = struct.unpack(">H", buf[offset + 3 : offset + 5])[0]
+            item_end = offset + hdr + item_len
+            if item_end > len(buf):
+                _raise_v4(
+                    "SessInit",
+                    buf,
+                    base_offset + offset,
+                    f"Session Extension Item at offset {base_offset + offset} "
+                    f"declares {item_len} value bytes, only "
+                    f"{len(buf) - offset - hdr} available",
+                )
+            item = TCPCLv4SessionExtensionItem()
+            item.unpack(buf[offset:item_end])
+            items.append(item)
+            offset = item_end
+        return items
 
     def __bytes__(self) -> bytes:
         """Serialize the session init message back into bytes.
@@ -701,67 +1110,279 @@ class TCPCLv4SessInit(TCPCLv4Message):
         Returns:
             byte string of the session init message
 
+        Raises:
+            ValueError: If field values are out of range.
+
         """
-        return self.payload
+        if not 0 <= self.keepalive_interval <= MAX_UINT16:
+            msg = (
+                f"keepalive_interval {self.keepalive_interval} "
+                f"out of range (0-{MAX_UINT16})"
+            )
+            raise ValueError(msg)
+        if not 0 <= self.segment_mru <= MAX_UINT64:
+            msg = f"segment_mru {self.segment_mru} out of range (0-{MAX_UINT64})"
+            raise ValueError(msg)
+        if not 0 <= self.transfer_mru <= MAX_UINT64:
+            msg = f"transfer_mru {self.transfer_mru} out of range (0-{MAX_UINT64})"
+            raise ValueError(msg)
+        node_id = bytes(self.node_id)
+        if len(node_id) > MAX_UINT16:
+            msg = (
+                f"node_id of {len(node_id)} bytes exceeds "
+                f"the {MAX_UINT16}-byte Node ID field"
+            )
+            raise ValueError(msg)
+        ext_items = b"".join(bytes(item) for item in self.session_extension_items)
+        if len(ext_items) > MAX_UINT32:
+            msg = (
+                f"session extension items of {len(ext_items)} bytes exceed "
+                f"the {MAX_UINT32}-byte Session Extension Items field"
+            )
+            raise ValueError(msg)
+        return (
+            struct.pack(">H", self.keepalive_interval)
+            + struct.pack(">Q", self.segment_mru)
+            + struct.pack(">Q", self.transfer_mru)
+            + struct.pack(">H", len(node_id))
+            + node_id
+            + struct.pack(">I", len(ext_items))
+            + ext_items
+        )
 
 
 class TCPCLv4Keepalive(TCPCLv4Message):
-    """TCPCL v4 Keepalive message."""
+    """TCPCLv4 Keepalive message (RFC 9174, Section 5.1.1).
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v4 Keepalive message."""
-        super().__init__(*args, **kwargs)
-        self.payload = b""
+    A one-octet message type with no additional data.
+    """
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into the keepalive message payload."""
-        self.payload = buf
+        """Unpack raw bytes into the keepalive message.
+
+        Raises ``ValueError`` if any bytes are present.
+
+        """
+        if len(buf) != 0:
+            _raise_v4(
+                type(self).__name__,
+                buf,
+                0,
+                f"KEEPALIVE carries no body, got {len(buf)} trailing bytes",
+            )
 
     def __bytes__(self) -> bytes:
         """Serialize the keepalive message back into bytes.
 
         Returns:
-            byte string of the keepalive message
+            byte string of the keepalive message (empty)
 
         """
-        return self.payload
+        return b""
 
 
 class TCPCLv4SessTerm(TCPCLv4Message):
-    """TCPCL v4 Session Termination message."""
+    """TCPCLv4 Session Termination message (RFC 9174, Section 6.1).
+
+    Wire format (Figure 27)::
+
+        Message Flags (U8) | Reason Code (U8)
+
+    ``REPLY`` (0x01) indicates an acknowledgment of an earlier SESS_TERM
+    (Table 8). The reason code is interpreted according to Table 9; an
+    unrecognized reason is preserved verbatim rather than rejected.
+
+    Reserved flag bits are ignored on receipt and masked to 0 on
+    serialization, per the general reserved-bit rule (Section 6.1), so a
+    received value with reserved bits set does not round-trip unchanged.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v4 Session Termination message."""
+        """Initialize a TCPCLv4 Session Termination message."""
+        self.flags: int = 0
+        self.reason: int = TCPCLv4SessTermReason.UNKNOWN
         super().__init__(*args, **kwargs)
-        self.payload = b""
+
+    @property
+    def reply(self) -> bool:
+        """True if the REPLY flag is set (RFC 9174, Table 8)."""
+        return bool(self.flags & int(TCPCLv4SessTermFlags.REPLY))
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into the session term message payload."""
-        self.payload = buf
+        """Unpack raw bytes into the session term message.
+
+        Raises ``ValueError`` if the buffer is not exactly 2 bytes.
+
+        """
+        cls = "SessTerm"
+        if len(buf) != SESS_TERM_LEN:
+            if len(buf) < SESS_TERM_LEN:
+                offset = len(buf) - 1 if buf else 0
+                detail = (
+                    f"buffer too short for SESS_TERM "
+                    f"({len(buf)} of {SESS_TERM_LEN} bytes)"
+                )
+            else:
+                offset = SESS_TERM_LEN
+                detail = f"{len(buf) - SESS_TERM_LEN} trailing bytes after SESS_TERM"
+            _raise_v4(cls, buf, offset, detail)
+        # Reserved flag bits are ignored on receipt (RFC 9174 Sec 6.1).
+        self.flags = buf[0]
+        self.reason = buf[1]
 
     def __bytes__(self) -> bytes:
         """Serialize the session term message back into bytes.
 
         Returns:
-            byte string of the session term message
+            byte string of the session term message with reserved flag
+            bits cleared (RFC 9174 Sec 6.1)
+
+        Raises:
+            ValueError: If field values are out of range.
 
         """
-        return self.payload
+        if not 0 <= self.flags <= MAX_UINT8:
+            msg = f"flags {self.flags} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        if not 0 <= self.reason <= MAX_UINT8:
+            msg = f"reason {self.reason} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        return bytes([self.flags & int(TCPCLv4SessTermFlags.REPLY), self.reason])
+
+
+class TCPCLv4MsgReject(TCPCLv4Message):
+    """TCPCLv4 Message Rejection message (RFC 9174, Section 5.1.2).
+
+    Wire format (Figure 21)::
+
+        Reason Code (U8) | Rejected Message Header (1 octet)
+
+    Reason codes are defined in Table 4: ``MESSAGE_TYPE_UNKNOWN`` (0x01),
+    ``MESSAGE_UNSUPPORTED`` (0x02), ``MESSAGE_UNEXPECTED`` (0x03).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize a TCPCLv4 Message Rejection message."""
+        self.reason: int = TCPCLv4MsgRejectReason.MESSAGE_TYPE_UNKNOWN
+        self.rejected_message_header: int = 0
+        super().__init__(*args, **kwargs)
+
+    def unpack(self, buf: bytes) -> None:
+        """Unpack raw bytes into the message reject message.
+
+        Raises ``ValueError`` if the buffer is not exactly 2 bytes.
+
+        """
+        cls = "MsgReject"
+        if len(buf) != MSG_REJECT_LEN:
+            if len(buf) < MSG_REJECT_LEN:
+                offset = len(buf) - 1 if buf else 0
+                detail = (
+                    f"buffer too short for MSG_REJECT "
+                    f"({len(buf)} of {MSG_REJECT_LEN} bytes)"
+                )
+            else:
+                offset = MSG_REJECT_LEN
+                detail = f"{len(buf) - MSG_REJECT_LEN} trailing bytes after MSG_REJECT"
+            _raise_v4(cls, buf, offset, detail)
+        self.reason = buf[0]
+        self.rejected_message_header = buf[1]
+
+    def __bytes__(self) -> bytes:
+        """Serialize the message reject message back into bytes.
+
+        Returns:
+            byte string of the message reject message
+
+        Raises:
+            ValueError: If field values are out of range.
+
+        """
+        if not 0 <= self.reason <= MAX_UINT8:
+            msg = f"reason {self.reason} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        if not 0 <= self.rejected_message_header <= MAX_UINT8:
+            msg = (
+                f"rejected_message_header {self.rejected_message_header} "
+                f"out of range (0-{MAX_UINT8})"
+            )
+            raise ValueError(msg)
+        return bytes([self.reason, self.rejected_message_header])
+
+
+class TCPCLv4XferRefuse(TCPCLv4Message):
+    """TCPCLv4 Transfer Refuse message (RFC 9174, Section 5.2.4).
+
+    Wire format (Figure 24)::
+
+        Reason Code (U8) | Transfer ID (U64)
+
+    Reason codes are defined in Table 6. Unrecognized reason codes
+    (including the 0xF0-0xFF private/experimental range) are preserved
+    verbatim.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize a TCPCLv4 Transfer Refuse message."""
+        self.reason: int = TCPCLv4XferRefuseReason.UNKNOWN
+        self.transfer_id: int = 0
+        super().__init__(*args, **kwargs)
+
+    def unpack(self, buf: bytes) -> None:
+        """Unpack raw bytes into the transfer refuse message.
+
+        Raises ``ValueError`` if the buffer is not exactly 9 bytes.
+
+        """
+        cls = "XferRefuse"
+        if len(buf) != XFER_REFUSE_LEN:
+            if len(buf) < XFER_REFUSE_LEN:
+                offset = len(buf) - 1 if buf else 0
+                detail = (
+                    f"buffer too short for XFER_REFUSE "
+                    f"({len(buf)} of {XFER_REFUSE_LEN} bytes)"
+                )
+            else:
+                offset = XFER_REFUSE_LEN
+                detail = (
+                    f"{len(buf) - XFER_REFUSE_LEN} trailing bytes after XFER_REFUSE"
+                )
+            _raise_v4(cls, buf, offset, detail)
+        self.reason = buf[0]
+        self.transfer_id = struct.unpack(">Q", buf[1:9])[0]
+
+    def __bytes__(self) -> bytes:
+        """Serialize the transfer refuse message back into bytes.
+
+        Returns:
+            byte string of the transfer refuse message
+
+        Raises:
+            ValueError: If field values are out of range.
+
+        """
+        if not 0 <= self.reason <= MAX_UINT8:
+            msg = f"reason {self.reason} out of range (0-{MAX_UINT8})"
+            raise ValueError(msg)
+        if not 0 <= self.transfer_id <= MAX_UINT64:
+            msg = f"transfer_id {self.transfer_id} out of range (0-{MAX_UINT64})"
+            raise ValueError(msg)
+        return bytes([self.reason]) + struct.pack(">Q", self.transfer_id)
 
 
 class TCPCLv4XferSegment(TCPCLv4Message):
-    """TCPCL v4 Transfer Segment message.
+    """TCPCLv4 Transfer Segment message.
 
     Handles the Start (S) and End (E) flags and encapsulates BPv7 bundles.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v4 Transfer Segment message.
+        """Initialize a TCPCLv4 Transfer Segment message.
 
         Accepts the same arguments as the parent ``TCPCLv4Message``;
         ``s_flag``, ``e_flag``, ``transfer_id``, ``transfer_extension_items``,
-        ``payload``, and ``bpv7`` are set after super-init with sensible
-        defaults.
+        ``payload``, and ``bpv7`` get defaults before super-init, so fields
+        decoded from a positional buffer are not overwritten.
 
         ``data_length_override`` and ``ext_items_length_override`` are
         optional V&V-testing hooks: when set to an ``int``, ``__bytes__``
@@ -772,7 +1393,6 @@ class TCPCLv4XferSegment(TCPCLv4Message):
         ignored in that case.
 
         """
-        super().__init__(*args, **kwargs)
         self.s_flag = False
         self.e_flag = False
         self.transfer_id = 0
@@ -781,9 +1401,13 @@ class TCPCLv4XferSegment(TCPCLv4Message):
         self.bpv7: BPv7 | None = None
         self.data_length_override: int | None = None
         self.ext_items_length_override: int | None = None
+        # Flag bits outside Table 5. Carried through on receipt so an
+        # acknowledgment can echo them (RFC 9174 Sec 5.2.3).
+        self.reserved_flags = 0
+        super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v4 Transfer Segment (RFC 9174 Sec 5.2.2).
+        """Unpack raw bytes into a TCPCLv4 Transfer Segment (RFC 9174 Sec 5.2.2).
 
         Raises:
             ValueError: Buffer too short for the transfer segment header,
@@ -798,10 +1422,12 @@ class TCPCLv4XferSegment(TCPCLv4Message):
         # RFC 9174 Table 5: START = 0x02, END = 0x01.
         self.s_flag = bool(buf[0] & 0x02)
         self.e_flag = bool(buf[0] & 0x01)
+        self.reserved_flags = buf[0] & 0xFC
 
         self.transfer_id = struct.unpack(">Q", buf[1:9])[0]
 
         offset = 9
+        ext_start = 0
         if self.s_flag:
             if len(buf) < offset + 4:
                 err_msg = "Buffer too short for TCPCLv4XferSegment header"
@@ -811,6 +1437,7 @@ class TCPCLv4XferSegment(TCPCLv4Message):
             if len(buf) < offset + ext_len:
                 err_msg = "Buffer too short for TCPCLv4XferSegment header"
                 raise ValueError(err_msg)
+            ext_start = offset
             self.transfer_extension_items = buf[offset : offset + ext_len]
             offset += ext_len
         else:
@@ -819,6 +1446,10 @@ class TCPCLv4XferSegment(TCPCLv4Message):
         if len(buf) < offset + 8:
             err_msg = "Buffer too short for TCPCLv4XferSegment header"
             raise ValueError(err_msg)
+        # Walk the list only after the outer header fields are readable, so a
+        # truncated buffer keeps reporting the header error.
+        if self.s_flag:
+            _walk_transfer_ext_items(self.transfer_extension_items, ext_start)
         data_length = struct.unpack(">Q", buf[offset : offset + 8])[0]
         offset += 8
 
@@ -850,6 +1481,7 @@ class TCPCLv4XferSegment(TCPCLv4Message):
         if self.e_flag:
             flags |= 0x01
 
+        flags |= self.reserved_flags
         data = bytes(self.bpv7) if self.bpv7 else self.payload
 
         body = struct.pack(">BQ", flags, self.transfer_id)
@@ -873,18 +1505,35 @@ class TCPCLv4XferSegment(TCPCLv4Message):
 
 
 class TCPCLv4XferAck(TCPCLv4Message):
-    """TCPCL v4 Transfer Ack message."""
+    """TCPCLv4 Transfer Ack message (RFC 9174, Section 5.2.3, Figure 23).
+
+    The ``Message Flags`` octet uses the same Table 5 bits as
+    XFER_SEGMENT (``s_flag`` = START 0x02, ``e_flag`` = END 0x01).
+    RFC 9174 Section 5.2.3 requires the flags to match the acknowledged
+    XFER_SEGMENT, including bits the receiver cannot decode. That rule
+    overrides the general reserved-bit rule (sent as 0, ignored on
+    receipt) for XFER_ACK only, so the flags are echoed verbatim rather
+    than masked or derived.
+
+    Wire format::
+
+        Message Flags (U8) | Transfer ID (U64) | Acknowledged length (U64)
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize a TCPCL v4 Transfer Ack message."""
-        super().__init__(*args, **kwargs)
+        """Initialize a TCPCLv4 Transfer Ack message."""
         self.s_flag = False
         self.e_flag = False
         self.transfer_id = 0
         self.acknowledged_length = 0
+        # Flag bits outside Table 5 (START/END). RFC 9174 Sec 5.2.3 requires
+        # an ack to echo them from the acknowledged XFER_SEGMENT, so they are
+        # carried through unchanged rather than cleared.
+        self.reserved_flags = 0
+        super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into a TCPCL v4 Transfer Ack message (RFC 9174 Sec 5.2.3).
+        """Unpack raw bytes into a TCPCLv4 Transfer Ack message (RFC 9174 Sec 5.2.3).
 
         Raises:
             ValueError: Buffer too short for the transfer ack header.
@@ -896,6 +1545,7 @@ class TCPCLv4XferAck(TCPCLv4Message):
         # RFC 9174 Table 5: START = 0x02, END = 0x01.
         self.s_flag = bool(buf[0] & 0x02)
         self.e_flag = bool(buf[0] & 0x01)
+        self.reserved_flags = buf[0] & 0xFC
         self.transfer_id = struct.unpack(">Q", buf[1:9])[0]
         self.acknowledged_length = struct.unpack(">Q", buf[9:17])[0]
 
@@ -911,4 +1561,5 @@ class TCPCLv4XferAck(TCPCLv4Message):
             flags |= 0x02
         if self.e_flag:
             flags |= 0x01
+        flags |= self.reserved_flags
         return struct.pack(">BQQ", flags, self.transfer_id, self.acknowledged_length)

@@ -15,7 +15,7 @@
 ------------------------------------
 
 *****************************************************************************
- Title: TCPCL Performance Benchmark
+ Title: TCPCLv4 Performance Benchmark
  Author: Nate Richard
  Modified: 09/22/2026
  Company: JPL
@@ -23,7 +23,7 @@
 
  File: test_tcpcl_perf.py
  Description:
-           Benchmarks TCPCL parsing/serialization overhead relative to LTP.
+           Benchmarks TCPCLv4 parsing/serialization overhead relative to LTP.
            Python 3.12.11
 
  Copyright 2025, by the California Institute of Technology. United States
@@ -42,7 +42,7 @@
 import timeit
 
 from bespokebpv7 import (
-    TCPCLv3DataSegment,
+    TCPCLv4XferSegment,
 )
 from bespokebpv7.bpv7 import BPv7
 from bespokebpv7.ltp import LTP
@@ -63,14 +63,14 @@ def create_test_bundle(payload_data: bytes) -> bytes:
     return bytes(bundle)
 
 
-def bench_tcpcl_unpack(buf: bytes) -> TCPCLv3DataSegment:
-    """Unpack a TCPCL v3 DATA_SEGMENT message from a buffer.
+def bench_tcpcl_unpack(buf: bytes) -> TCPCLv4XferSegment:
+    """Unpack a TCPCLv4 XFER_SEGMENT message body from a buffer.
 
     Returns:
-        Parsed TCPCL v3 DATA_SEGMENT message
+        Parsed TCPCLv4 XFER_SEGMENT message
 
     """
-    msg = TCPCLv3DataSegment()
+    msg = TCPCLv4XferSegment()
     msg.unpack(buf)
     return msg
 
@@ -87,11 +87,11 @@ def bench_ltp_unpack(buf: bytes) -> LTP:
     return pkt
 
 
-def bench_tcpcl_serialize(pkt: TCPCLv3DataSegment) -> bytes:
-    """Serialize a TCPCL v3 DATA_SEGMENT message to bytes.
+def bench_tcpcl_serialize(pkt: TCPCLv4XferSegment) -> bytes:
+    """Serialize a TCPCLv4 XFER_SEGMENT message to bytes.
 
     Returns:
-        TCPCL packet as a byte string
+        TCPCLv4 packet as a byte string
 
     """
     return bytes(pkt)
@@ -108,12 +108,12 @@ def bench_ltp_serialize(pkt: LTP) -> bytes:
 
 
 def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
-    """Run the TCPCL vs LTP performance benchmark for a given payload size."""
+    """Run the TCPCLv4 vs LTP performance benchmark for a given payload size."""
     payload = b"A" * payload_size
     bundle_bytes = create_test_bundle(payload)
 
-    # Prepare a TCPCL v3 DATA_SEGMENT message (S=1, E=1 triggers BPv7 extraction)
-    msg = TCPCLv3DataSegment()
+    # Prepare a TCPCLv4 XFER_SEGMENT message (S=1, E=1 triggers BPv7 extraction)
+    msg = TCPCLv4XferSegment()
     msg.s_flag = True
     msg.e_flag = True
     msg.payload = bundle_bytes
@@ -137,8 +137,8 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
     t_ltp_ser = timeit.timeit(lambda: bench_ltp_serialize(ltp_pkt), number=iterations)
 
     print(f"\nPayload Size: {payload_size} bytes | Iterations: {iterations}")  # ruff: ignore[print]
-    print(f"Unpack -> TCPCL: {t_tcpcl_unpack:.4f}s, LTP: {t_ltp_unpack:.4f}s")  # ruff: ignore[print]
-    print(f"Serialize -> TCPCL: {t_tcpcl_ser:.4f}s, LTP: {t_ltp_ser:.4f}s")  # ruff: ignore[print]
+    print(f"Unpack -> TCPCLv4: {t_tcpcl_unpack:.4f}s, LTP: {t_ltp_unpack:.4f}s")  # ruff: ignore[print]
+    print(f"Serialize -> TCPCLv4: {t_tcpcl_ser:.4f}s, LTP: {t_ltp_ser:.4f}s")  # ruff: ignore[print]
 
     overhead_unpack = ((t_tcpcl_unpack - t_ltp_unpack) / t_ltp_unpack) * 100
     overhead_ser = ((t_tcpcl_ser - t_ltp_ser) / t_ltp_ser) * 100
@@ -148,6 +148,6 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
 
 
 if __name__ == "__main__":
-    print("Starting TCPCL vs LTP Performance Benchmark...")  # ruff: ignore[print]
+    print("Starting TCPCLv4 vs LTP Performance Benchmark...")  # ruff: ignore[print]
     run_benchmark(1024)  # 1 KB
     run_benchmark(1024 * 1024)  # 1 MB
