@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# TCPCL V&V Test Runner
+# TCPCLv3 V&V Test Runner
 #
 # Based on examples/vnv_ion/dotest
 
@@ -44,8 +44,8 @@ sed -i "s/3113/${INDUCT_PORT}/g" "$NODE_DIR/bench.bprc"
 PORTS_MODIFIED=1
 
 echo "########################################"
-echo "NAME: TCPCL Integration Test"
-echo "PURPOSE: Demonstrate TCPCL interoperability with ION."
+echo "NAME: TCPCLv3 Integration Test"
+echo "PURPOSE: Demonstrate TCPCLv3 interoperability with ION."
 echo "########################################"
 
 # Determine the Python interpreter to use
@@ -63,15 +63,15 @@ echo "Waiting for ION to initialize..."
 sleep 2
 
 cd "$SCRIPT_DIR"
-echo "Running TCPCL V&V..."
+echo "Running TCPCLv3 V&V..."
 $PYTHON_EXE tcpcl_test.py --port "$OUTDUCT_PORT" --ion-port "$INDUCT_PORT"
 TEST_RESULT=$?
 
 if [ $TEST_RESULT -eq 0 ]; then
-    echo "SUCCESS: TCPCL bundle scenarios passed."
+    echo "SUCCESS: TCPCLv3 bundle scenarios passed."
     RETVAL=0
 else
-    echo "ERROR: One or more TCPCL bundle scenarios failed."
+    echo "ERROR: One or more TCPCLv3 bundle scenarios failed."
     RETVAL=1
 fi
 

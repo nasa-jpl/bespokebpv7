@@ -58,9 +58,9 @@ cd examples/<dir> && ./dotest  # Run specific example tests
 - `segments.py`: `LTPSegment`, `DataSegment`, `ReportAckSegment`, `CancelSegment`.
 - `segment_enum.py`: `LTPSegmentType`, `CancelReasonCode`.
 
-**TCPCL (TCP Convergence Layer)**
-- `tcpcl.py`: `TCPCL` packet and `TCPCLStreamParser`.
-- `tcpcl_messages.py`: `TCPCLMessage` hierarchy (v3/v4) and embedded BPv7 extraction.
+**TCPCLv3/TCPCLv4 (TCP Convergence Layer)**
+- `tcpcl.py`: `TCPCLv4` packet and `TCPCLStreamParser`.
+- `tcpcl_messages.py`: `TCPCLMessage` hierarchy (TCPCLv3/TCPCLv4) and embedded BPv7 extraction.
 - `tcpcl_enum.py`: `TCPCLVersion`, `TCPCLv3MessageType`, `TCPCLv4MessageType`.
 
 **Utilities**

@@ -11,10 +11,11 @@ All notable changes to this project will be documented in this file.
   - `TCPCLStreamParser` now auto-detects v3 vs v4 from the leading bytes.
     v3 streams start with the contact header (`dtn!` + `0x03`) and are parsed
     as RFC 7242 framing (one-byte type-nibble header, SDNV length fields, no
-    per-message magic, no length prefix). v4 framing is unchanged.
+    per-message magic, no length prefix). v4 framing is replaced by the
+    RFC 9174 rework described below.
   - `TCPCLStreamParser.feed()` now returns
-    `list[TCPCL | TCPCLMessage | TCPCLv3ContactHeader]`. v4 streams yield
-    `TCPCL` instances as before; v3 streams yield the `TCPCLv3ContactHeader`
+    `list[TCPCLv4 | TCPCLMessage | TCPCLv3ContactHeader]`. v4 streams yield
+    `TCPCLv4` instances; v3 streams yield the `TCPCLv3ContactHeader`
     once, followed by bare v3 message instances.
   - `TCPCLv3MessageType` renumbered to the RFC 7242 type nibbles
     (`DATA_SEGMENT` 1, `ACK_SEGMENT` 2, `REFUSE_BUNDLE` 3, `KEEPALIVE` 4,
@@ -27,7 +28,31 @@ All notable changes to this project will be documented in this file.
     `reconnection_delay: int | None` per the `0x50 | (R<<1) | D` format.
   - V3 parse errors out of `TCPCLStreamParser.feed()` are fatal: the parser
     raises `ValueError` (with byte offset and offending byte) and does not
-    resynchronize; v4 retains its previous skip-on-error behavior.
+    resynchronize (and, after the v4 rework below, v4 is fail-fast too).
+- **TCPCLv4 wire format rewritten to RFC 9174.** The previous v4 framing
+  (`dtn!` + `0x04` + 4-byte BE length + one-byte type) was not RFC 9174 —
+  it does not exist in any RFC. This is a breaking change:
+  - `TCPCL` is removed in favor of `TCPCLv4`, an RFC 9174-only envelope
+    packet holding exactly one v4 element (the 6-byte contact header, or
+    exactly one complete message). Legacy v4 framing is gone; non-conformant
+    packets remain constructible only via the explicit V&V override hooks
+    (`data_length_override`, `ext_items_length_override`) and raw bytes.
+  - `TCPCLv4MessageType` renumbered to the RFC 9174 codes
+    (`XFER_SEGMENT 0x01`, `XFER_ACK 0x02`, `XFER_REFUSE 0x03`,
+    `KEEPALIVE 0x04`, `SESS_TERM 0x05`, `MSG_REJECT 0x06`,
+    `SESS_INIT 0x07`).
+  - `TCPCLv4SessInit`, `TCPCLv4SessTerm`, `TCPCLv4Keepalive` rewritten to
+    the RFC layouts; new classes `TCPCLv4ContactHeader`,
+    `TCPCLv4MsgReject`, `TCPCLv4XferRefuse`, `TCPCLv4SessionExtensionItem`,
+    `TCPCLv4TransferExtensionItem`. `TCPCLv4XferSegment` / `TCPCLv4XferAck`
+    bodies unchanged.
+  - `TCPCLStreamParser` v4 path is fail-fast: an unknown message type
+    raises `ValueError` naming the offset; no resynchronization, no silent
+    skipping. The v4 contact header is emitted as the first output on v4
+    streams. v4 messages are not self-delimiting; parse v4 streams through
+    `TCPCLStreamParser` only.
+  - Exports changed: `TCPCL` dropped; `TCPCLv4` added together with the new
+    v4 classes. Breaking for any external user of the v4 codec.
 - **Wire format:** The default BPSec `security_source` now encodes as `[1, 0]` (`dtn:none`) instead of `[1, "none"]`, and `ipn:2.1` encodes as `[2, [2, 1]]`. Legacy decoded `[1, "none"]` values are kept and re-encoded unchanged. Fixes #90.
 - **Public API:** `EndpointID` (in `bundle_params`) is exported from `bespokebpv7`. `CTBundleSequence.dest_seq` is an `EndpointID` (was `int | list[Any]`). Encoding is unchanged.
 - **EID setters:** The EID setters on `BundleRoute`, `BaseStatusReport`, `CRBundleSequence`, and the extension classes (`PreviousNodeExt`, `CustodyTransferExt`, `CompressedReportingExt`) accept `EndpointID` as well as `str` and list input. Getters still return `str`.
@@ -35,6 +60,7 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- `TCPCL` (renamed to `TCPCLv4`; see the v4 entry above).
 - `TCPCLv3Contact` (superseded by `TCPCLv3ContactHeader`).
 - `TCPCLV3_DATA_SEG_HEADER_SIZE`, `TCPCLV3_DATA_ACK_SIZE`, and the
   `TCPCL_DATA_SEG_FLAGS_S` / `TCPCL_DATA_SEG_FLAGS_E` constants.
@@ -47,12 +73,17 @@ All notable changes to this project will be documented in this file.
   `REACTIVE_FRAGMENTATION`, `REFUSAL_SUPPORT`, `LENGTH_REQUEST`).
 - `TCPCLv3RefuseBundle`, `TCPCLv3Length`, and spec-compliant
   `TCPCLv3Keepalive` wire encoding.
+- `TCPCLv4ContactHeader`: standalone `dpkt.Packet` for the RFC 9174 §4.2
+  contact header, plus `TCPCLv4ContactFlags` (`CAN_TLS`).
+- `TCPCLv4MsgReject`, `TCPCLv4XferRefuse`, `TCPCLv4SessionExtensionItem`,
+  `TCPCLv4TransferExtensionItem`; `TCPCLv4SessInit`/`SessTerm`/`Keepalive`
+  rewritten to the RFC 9174 layouts.
 
 ### Fixed
 
 - `BPv7.unpack` errors for a malformed canonical block name its bundle array index. Refs #45.
 - `DataSegment` raises `ValueError` when the payload is shorter than declared. Refs #44.
-- `TCPCL.unpack` raises `ValueError` for a zero length. Refs #44.
+- `TCPCLv4.unpack` raises `ValueError` for a zero length. Refs #44.
 - Wrong-type input to a canonical block item now raises `TypeError` instead of `ValueError`; at the `BPv7(...)` boundary this is wrapped as `ValueError` with the bundle-index context, so the public malformed-bundle contract is unchanged.
 - `parse_eid_string` raises `TypeError` instead of `ValueError` when the input is not a string or list.
 

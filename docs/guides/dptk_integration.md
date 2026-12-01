@@ -1,14 +1,15 @@
 # dpkt Integration Guide
 
 The `bespokebpv7` library uses [`dpkt`](https://github.com/kbandla/dpkt) as a
-base class for packet-like types. The `BPv7`, `LTP`, and `TCPCL` classes all
+base class for packet-like types. The `BPv7`, `LTP`, and `TCPCLv4` classes all
 inherit from `dpkt.Packet` and extend it with CBOR and protocol-specific
 decoding.
 
 ## Why dpkt.Packet?
 
 `dpkt.Packet` provides a framework for parsing wire-format packets with
-fixed headers. However, BPv7 bundles, LTP segments, and TCPCL messages use
+fixed headers. However, BPv7 bundles, LTP segments, and TCPCLv3/TCPCLv4
+messages use
 variable-length CBOR encoding rather than fixed-length binary headers. This
 creates two integration challenges:
 
@@ -57,14 +58,14 @@ break codes) that dpkt's fixed-header model cannot capture.
 | ------- | -------- | ------------ | ----------- |
 | `BPv7` | `bpv7.py` | ✅ Always returns `True` | ✅ `len(bytes(self))` |
 | `LTP` | `ltp.py` | No override (inherited from `dpkt.Packet`) | No override |
-| `TCPCL` | `tcpcl.py` | No override | No override |
+| `TCPCLv4` | `tcpcl.py` | No override | No override |
 
 Only `BPv7` requires these overrides because it uses indefinite CBOR arrays.
-`LTP` and `TCPCL` use fixed-format headers and do not need custom truthiness
+`LTP` and `TCPCLv4` use fixed-format headers and do not need custom truthiness
 or length behavior.
 
 ## References
 
 - [BPv7 API Reference](../api/core.md)
 - [LTP API Reference](../api/ltp.md)
-- [TCPCL API Reference](../api/tcpcl.md)
+- [TCP Convergence Layer API Reference](../api/tcpcl.md)

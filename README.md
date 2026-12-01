@@ -108,7 +108,7 @@ received = LTP(raw)
 print(received.bpv7.primary_block.route.source_eid)
 ```
 
-### Parse a TCPCL Byte Stream
+### Parse a TCPCLv3 Byte Stream
 
 ```python
 from bespokebpv7 import TCPCLStreamParser, TCPCLv3ContactHeader, TCPCLv3Keepalive

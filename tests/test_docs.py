@@ -82,7 +82,7 @@ def test_readme_quickstart_snippets_execute() -> None:
     text = TOP_README.read_text()
     blocks = PYTHON_FENCE_RE.findall(text)
     assert len(blocks) >= MIN_QUICKSTART_SNIPPETS, (
-        "expected BPv7, LTP, and TCPCL Quickstart snippets"
+        "expected BPv7, LTP, and TCPCLStreamParser Quickstart snippets"
     )
 
     for block in blocks:

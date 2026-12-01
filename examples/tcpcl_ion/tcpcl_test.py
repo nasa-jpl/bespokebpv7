@@ -15,7 +15,7 @@
 ------------------------------------
 
 *****************************************************************************
-  Title: TCPCL Integration Test Suite
+  Title: TCPCLv3 Integration Test Suite
   Author: Nate Richard
   Modified: 11/24/2026
   Company: JPL
@@ -65,16 +65,16 @@ DEFAULT_INDUCT_PORT = 3113
 
 
 class TCPCLIntegrationError(Exception):
-    """Base exception for TCPCL integration test failures."""
+    """Base exception for TCPCLv3 integration test failures."""
 
 
 class BundleTransferTestError(TCPCLIntegrationError, AssertionError):
-    """Raised when an ION TCPCL interoperability test assertion fails."""
+    """Raised when an ION TCPCLv3 interoperability test assertion fails."""
 
     @classmethod
     def server_bind_timeout(cls, host: str, port: int) -> "BundleTransferTestError":
         """
-        Create an error when the local TCPCL server fails to bind in time.
+        Create an error when the local TCPCLv3 server fails to bind in time.
 
         Returns:
             Configured ``BundleTransferTestError`` instance.
@@ -97,7 +97,7 @@ class BundleTransferTestError(TCPCLIntegrationError, AssertionError):
     @classmethod
     def malformed_accepted(cls) -> "BundleTransferTestError":
         """
-        Create an error when ION accepts a malformed TCPCL contact header.
+        Create an error when ION accepts a malformed TCPCLv3 contact header.
 
         Returns:
             Configured ``BundleTransferTestError`` instance.
@@ -128,7 +128,7 @@ class ExpectedBundle:
 
 @dataclass
 class ServerSessionState:
-    """Synchronization events and error tracking for the TCPCL test server."""
+    """Synchronization events and error tracking for the TCPCLv3 test server."""
 
     ready_event: threading.Event = field(default_factory=threading.Event)
     received_event: threading.Event = field(default_factory=threading.Event)
@@ -321,7 +321,7 @@ def _handle_connection(
         try:
             events = parser.feed(data)
         except ValueError as exc:
-            state.errors.append(f"TCPCL parse error: {exc}")
+            state.errors.append(f"TCPCLv3 parse error: {exc}")
             return
 
         for event in events:
@@ -488,7 +488,7 @@ def _read_peer_eid(sock: socket.socket) -> str | None:
 
 def test_malformed_frame(args: argparse.Namespace) -> None:
     """
-    Verify ION tcpcli rejects malformed TCPCL frames without crashing.
+    Verify ION tcpcli rejects malformed TCPCLv3 frames without crashing.
 
     ION (RFC 7242 §4) sends its contact header immediately on connect,
     before receiving any bytes from us, so the greeting is consumed first;
@@ -547,7 +547,7 @@ def main() -> None:
     args = parser.parse_args()
 
     print(
-        f"Running ION TCPCL integration tests "
+        f"Running ION TCPCLv3 integration tests "
         f"(server={args.host}:{args.port}, ion_induct={args.host}:{args.ion_port})..."
     )
     test_bundle_transfer(args)

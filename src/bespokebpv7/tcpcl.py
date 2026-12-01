@@ -23,7 +23,7 @@
 
  File: tcpcl.py
  Description:
-           Main parser and stream handler for TCPCL v3 and v4.
+           Main parser and stream handler for TCPCLv3 and TCPCLv4.
            Python 3.12.11
 
  Copyright 2025, by the California Institute of Technology. United States
@@ -53,6 +53,10 @@ from bespokebpv7.tcpcl_enum import (
 )
 from bespokebpv7.tcpcl_messages import (
     _MAX_SDNV_LEN,
+    TCPCLV4_CONTACT_HEADER_SIZE,
+    TCPCLV4_DATA_SEG_HEADER_SIZE,
+    TCPCLV4_SESS_INIT_FIXED_SIZE,
+    TCPCLV4_XFER_ACK_HEADER_SIZE,
     TCPCLMessage,
     TCPCLv3ContactHeader,
     TCPCLv3DataAck,
@@ -61,33 +65,36 @@ from bespokebpv7.tcpcl_messages import (
     TCPCLv3Length,
     TCPCLv3RefuseBundle,
     TCPCLv3Shutdown,
+    TCPCLv4ContactHeader,
     TCPCLv4Keepalive,
+    TCPCLv4MsgReject,
     TCPCLv4SessInit,
     TCPCLv4SessTerm,
     TCPCLv4XferAck,
+    TCPCLv4XferRefuse,
     TCPCLv4XferSegment,
     _scan_sdnv,
 )
 
-__all__ = ["TCPCL", "TCPCLStreamParser"]
+__all__ = ["TCPCLStreamParser", "TCPCLv4"]
 
-# Version/Type mapping for TCPCL v4 only (RFC 9174). v3 dispatch happens in
+# Version/Type mapping for TCPCLv4 only (RFC 9174). v3 dispatch happens in
 # TCPCLStreamParser on the one-byte type nibble; the contact header is not a
 # message and is never in this map.
 MESSAGE_MAP: dict[tuple[TCPCLVersion, int], type[TCPCLMessage]] = {
-    (TCPCLVersion.V4, TCPCLv4MessageType.SESS_INIT): TCPCLv4SessInit,
-    (TCPCLVersion.V4, TCPCLv4MessageType.KEEPALIVE): TCPCLv4Keepalive,
-    (TCPCLVersion.V4, TCPCLv4MessageType.SESS_TERM): TCPCLv4SessTerm,
     (TCPCLVersion.V4, TCPCLv4MessageType.XFER_SEGMENT): TCPCLv4XferSegment,
     (TCPCLVersion.V4, TCPCLv4MessageType.XFER_ACK): TCPCLv4XferAck,
+    (TCPCLVersion.V4, TCPCLv4MessageType.XFER_REFUSE): TCPCLv4XferRefuse,
+    (TCPCLVersion.V4, TCPCLv4MessageType.KEEPALIVE): TCPCLv4Keepalive,
+    (TCPCLVersion.V4, TCPCLv4MessageType.SESS_TERM): TCPCLv4SessTerm,
+    (TCPCLVersion.V4, TCPCLv4MessageType.MSG_REJECT): TCPCLv4MsgReject,
+    (TCPCLVersion.V4, TCPCLv4MessageType.SESS_INIT): TCPCLv4SessInit,
 }
 
 MAGIC = b"dtn!"
+# Offset of the version octet within the contact header.
+_VERSION_OCTET_INDEX = len(MAGIC)
 
-# TCPCL header minimum sizes (v4 framing).
-TCPCL_HEADER_SIZE = 10
-TCPCL_STREAM_SEARCH_MIN = 3
-TCPCL_STREAM_HEADER_SIZE = 9
 
 # Conservative cap on an in-progress multi-segment transfer buffer
 MAX_TRANSFER_BUFFER_SIZE = 64 * 1024 * 1024
@@ -107,95 +114,189 @@ _V3_MESSAGE_CLASSES: dict[int, type[TCPCLMessage]] = {
 }
 
 
-class TCPCL(dpkt.Packet):  # type: ignore[misc]
-    """
-    TCP Convergence Layer packet.
+XFER_SEGMENT_START_FLAG = 0x02
+_FIXED_V4_LEN = {
+    TCPCLv4MessageType.KEEPALIVE: 1,
+    TCPCLv4MessageType.SESS_TERM: 3,
+    TCPCLv4MessageType.MSG_REJECT: 3,
+    TCPCLv4MessageType.XFER_ACK: 1 + TCPCLV4_XFER_ACK_HEADER_SIZE,
+    TCPCLv4MessageType.XFER_REFUSE: 10,
+}
 
-    v4 (RFC 9174) framing: ``dtn!`` + 4-byte big-endian length + 1-byte
-    type + payload. v3 (RFC 7242) has no per-message framing; use
-    ``TCPCLStreamParser`` for v3 streams. ``unpack`` on a v3 buffer raises
-    ``ValueError`` directing the caller to the stream parser.
+
+def _v4_sess_init_len(
+    buf: bytes | bytearray,
+    offset: int,
+    body_offset: int,
+) -> int | None:
+    """Return the SESS_INIT element length at ``offset``, or None if truncated.
+
+    Returns:
+        Total element length (type byte included), or None when the buffer is too short.
+
+    """
+    if len(buf) < body_offset + TCPCLV4_SESS_INIT_FIXED_SIZE:
+        return None
+    node_id_len = int(struct.unpack(">H", buf[body_offset + 18 : body_offset + 20])[0])
+    ext_items_len_offset = body_offset + TCPCLV4_SESS_INIT_FIXED_SIZE + node_id_len
+    if len(buf) < ext_items_len_offset + 4:
+        return None
+    ext_items_len = int(
+        struct.unpack(">I", buf[ext_items_len_offset : ext_items_len_offset + 4])[0]
+    )
+    return ext_items_len_offset + 4 + ext_items_len - offset
+
+
+def _v4_xfer_segment_len(
+    buf: bytes | bytearray,
+    offset: int,
+    body_offset: int,
+) -> int | None:
+    """Return the XFER_SEGMENT element length at ``offset``, or None if truncated.
+
+    Returns:
+        Total element length (type byte included), or None when the buffer is too short.
+
+    """
+    if len(buf) < body_offset + TCPCLV4_DATA_SEG_HEADER_SIZE:
+        return None
+    flags = buf[body_offset]
+    pos = body_offset + TCPCLV4_DATA_SEG_HEADER_SIZE
+    if flags & XFER_SEGMENT_START_FLAG:
+        if len(buf) < pos + 4:
+            return None
+        ext_len = int(struct.unpack(">I", buf[pos : pos + 4])[0])
+        pos += 4 + ext_len
+        if len(buf) < pos:
+            return None
+    if len(buf) < pos + 8:
+        return None
+    data_len = int(struct.unpack(">Q", buf[pos : pos + 8])[0])
+    return pos + 8 + data_len - offset
+
+
+def _v4_message_len(buf: bytes | bytearray, offset: int) -> int | None:
+    """Return the total length of the v4 element at ``offset``, or None.
+
+    The total length includes the one-octet message type at ``buf[offset]``.
+    Two-phase scan: returns ``None`` (not an error) when the buffer ends
+    before the element's length is determinable; ``buf`` must cover at least
+    the octet at ``offset``.
+
+    Returns:
+        The element's total length in bytes, or ``None`` if the buffer ends
+        before the length is determinable.
+
+    Raises:
+        ValueError: On an unknown message type at ``offset`` (offset named,
+            like v3 errors).
+
+    """
+    if len(buf) <= offset:
+        return None
+    msg_type = buf[offset]
+    try:
+        msg_type_enum = TCPCLv4MessageType(msg_type)
+    except ValueError:
+        msg = f"TCPCLv4: unknown message type 0x{msg_type:02x} at offset {offset}"
+        raise ValueError(msg) from None
+
+    fixed = _FIXED_V4_LEN.get(msg_type_enum)
+    if fixed is not None:
+        return fixed
+    body_offset = offset + 1
+    if msg_type_enum is TCPCLv4MessageType.SESS_INIT:
+        return _v4_sess_init_len(buf, offset, body_offset)
+    return _v4_xfer_segment_len(buf, offset, body_offset)
+
+
+class TCPCLv4(dpkt.Packet):  # type: ignore[misc]
+    """
+    TCP Convergence Layer v4 (RFC 9174) element packet.
+
+    Holds exactly one RFC 9174 v4 element per buffer: either the 6-byte
+    contact header (``dtn!`` + 0x04 + flags) or exactly one complete message
+    (one-octet type, not self-delimiting). Lengths are derived from the
+    element's own bytes by ``_v4_message_len`` (total element length, type
+    byte included); trailing bytes after the element raise ``ValueError``.
+    v3 buffers raise ``ValueError`` directing callers to
+    ``TCPCLStreamParser``. ``__bytes__`` emits the bare RFC 9174 bytes of
+    the element — never a ``dtn!``/length wrapper. v4 stream parsing goes
+    through ``TCPCLStreamParser``.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize TCPCL with optional version and message attributes."""
+        """Initialize TCPCLv4 with optional version and message attributes."""
         self.version: TCPCLVersion | None = None
         self.message_type: int | None = None
-        self.message: TCPCLMessage | None = None
+        self.message: TCPCLMessage | TCPCLv4ContactHeader | None = None
         super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
-        """Unpack raw bytes into the appropriate TCPCL message.
+        """Unpack raw bytes into a single RFC 9174 v4 element.
 
         Raises:
-            ValueError: Invalid magic string, unsupported version, buffer too
-                short, or a v3 buffer (v3 streams must be parsed with
-                ``TCPCLStreamParser``).
+            ValueError: Buffer too short, a v3 buffer (v3 streams must be
+                parsed with ``TCPCLStreamParser``), bad contact header,
+                unknown message type, or trailing bytes after the element
+                (offset named).
 
         """
-        if len(buf) < TCPCL_HEADER_SIZE:
-            err_msg = "Buffer too short for TCPCL header"
-            raise ValueError(err_msg)
+        if buf[:4] == MAGIC:
+            if len(buf) >= _VERSION_OCTET_INDEX + 1 and buf[4] == TCPCLVersion.V3:
+                err_msg = (
+                    "TCPCLv3 uses RFC 7242 framing without per-message length "
+                    "prefixes; parse v3 streams with TCPCLStreamParser"
+                )
+                raise ValueError(err_msg)
+            # Fixed 6-octet contact header (RFC 9174, Section 4.2, Figure 16).
+            header = TCPCLv4ContactHeader()
+            header.unpack(buf)
+            self.version = TCPCLVersion.V4
+            self.message_type = None
+            self.message = header
+            return
 
-        if buf[:4] != MAGIC:
-            err_msg = "Invalid TCPCL magic string"
+        total = _v4_message_len(buf, 0)
+        if total is None:
+            err_msg = "Buffer too short for TCPCLv4 message at offset 0"
             raise ValueError(err_msg)
-
-        if buf[4] == TCPCLVersion.V3:
+        if total < len(buf):
             err_msg = (
-                "TCPCLv3 uses RFC 7242 framing without per-message length "
-                "prefixes; parse v3 streams with TCPCLStreamParser"
+                f"Trailing bytes after TCPCLv4 element: element ends at "
+                f"offset {total}, buffer has {len(buf)} bytes"
             )
             raise ValueError(err_msg)
-
-        self.version = TCPCLVersion(buf[4])
-        length = struct.unpack(">I", buf[5:9])[0]
-        self.message_type = buf[9]
-
-        # The length counts the message type byte, so zero cannot be a valid message.
-        if length < 1:
-            err_msg = "TCPCL length must include the message type byte"
-            raise ValueError(err_msg)
-
-        # Payload length excludes the message type byte per RFC.
-        payload = buf[10 : 10 + length - 1]
-
-        if len(payload) < length - 1:
-            err_msg = "Buffer too short for TCPCL payload"
-            raise ValueError(err_msg)
-
-        if self.version is None or self.message_type is None:
-            err_msg = "TCPCL version or message type not set"
-            raise ValueError(err_msg)
-
-        msg_cls = MESSAGE_MAP.get((self.version, self.message_type))
-        if msg_cls is None:
-            err_msg = "Unsupported TCPCL version or type"
-            raise ValueError(err_msg)
-
+        # total == len(buf): exactly one complete message element.
+        msg_type = buf[0]
+        msg_cls = MESSAGE_MAP[TCPCLVersion.V4, msg_type]
         msg: TCPCLMessage = msg_cls()
+        msg.unpack(buf[1:])
+        self.version = TCPCLVersion.V4
+        self.message_type = msg_type
         self.message = msg
-        msg.unpack(payload)
 
     def __bytes__(self) -> bytes:
-        """Serialize the TCPCL packet back into bytes.
+        """Serialize the TCPCLv4 element back into bytes.
 
         Returns:
-            byte string of the TCPCL packet
+            byte string of the bare RFC 9174 element (contact header or
+                type byte + message bytes)
 
         Raises:
-            AttributeError: Could not determine TCPCL message type
+            AttributeError: Could not determine the v4 message type
 
         """
         if self.message is None:
             return b""
 
-        # Determine version and type from the message object
+        if isinstance(self.message, TCPCLv4ContactHeader):
+            return bytes(self.message)
+
         version = getattr(self.message, "version", self.version)
         if version is None:
-            err_msg = "TCPCL version not set"
+            err_msg = "TCPCLv4 version not set"
             raise AttributeError(err_msg)
-
         if version == TCPCLVersion.V3:
             err_msg = (
                 "TCPCLv3 messages have no per-message framing; serialize "
@@ -211,38 +312,34 @@ class TCPCL(dpkt.Packet):  # type: ignore[misc]
                 break
 
         if msg_type is None:
-            err_msg = "Could not determine TCPCL message type"
+            err_msg = "Could not determine TCPCLv4 message type"
             raise AttributeError(err_msg)
 
-        payload_bytes = bytes(self.message)
-        length = 1 + len(payload_bytes)
-
-        header = MAGIC + struct.pack(">B I B", int(version), length, int(msg_type))
-        return header + payload_bytes
+        return bytes([int(msg_type)]) + bytes(self.message)
 
     def __str__(self) -> str:
-        """Human-readable string representation of the TCPCL packet.
+        """Human-readable string representation of the TCPCLv4 element.
 
         Returns:
-            string representation of the TCPCL packet
+            string representation of the TCPCLv4 element
 
         """
         if self.message is None:
-            return "TCPCL Packet (Empty)"
+            return "TCPCLv4 Element (Empty)"
         return (
-            f"TCPCL Packet - Version: "
+            f"TCPCLv4 Element - Version: "
             f"{self.version.name if self.version else 'None'}, "
             f"Type: {self.message_type}, Msg: {self.message!r}"
         )
 
     def __repr__(self) -> str:
-        """Return a developer-friendly string representation of the TCPCL packet.
+        """Return a developer-friendly string representation of the TCPCLv4 element.
 
         Returns:
-            string representation of the TCPCL packet
+            string representation of the TCPCLv4 element
 
         """
-        return f"TCPCL(version={self.version}, message={self.message!r})"
+        return f"TCPCLv4(version={self.version}, message={self.message!r})"
 
 
 def _v3_contact_header_len(buf: bytes | bytearray) -> int | None:
@@ -333,16 +430,23 @@ def _v3_message_len(buf: bytes | bytearray, offset: int) -> int | None:
     return 1 + sdnv_len
 
 
-class TCPCLStreamParser:
-    """Helper class for extracting TCPCL messages from a byte stream.
+# A parsed stream element (contact header or a bare message).
+StreamElement = TCPCLv4 | TCPCLMessage | TCPCLv3ContactHeader | TCPCLv4ContactHeader
+StreamElements = list[StreamElement]
 
-    Detects the TCPCL version from the leading ``dtn!`` magic (RFC 7242 for
-    v3, RFC 9174 for v4). v4 frames are returned wrapped in ``TCPCL``;
-    v3 messages are returned as bare message instances, prefixed by a
-    single ``TCPCLv3ContactHeader``. v3 parse errors are fatal: ``feed()``
-    raises ``ValueError`` naming the offset and offending byte, and the
-    connection must be torn down (v3 has no resynchronisation). v4 parse
-    errors are skipped silently, as before.
+
+class TCPCLStreamParser:
+    """Helper class for extracting TCPCLv3/TCPCLv4 messages from a byte stream.
+
+    Detects the TCPCLv3/TCPCLv4 version from the leading ``dtn!`` magic (RFC 7242 for
+    v3, RFC 9174 for v4). v4 streams yield the ``TCPCLv4ContactHeader``
+    (once) followed by bare v4 message instances; v3 streams yield a
+    ``TCPCLv3ContactHeader`` (once) followed by bare v3 message instances.
+    v3 parse errors are fatal: ``feed()`` raises ``ValueError`` naming the
+    offset and offending byte, and the connection must be torn down (v3 has
+    no resynchronisation). v4 parse errors are equally fatal: ``feed()``
+    raises ``ValueError`` naming the offset (fail-fast, no resync, no silent
+    skipping).
 
     Also reassembles BPv7 bundles split across multiple data/transfer
     segments; see docs/guides/tcpcl_parsing.md#bpv7-bundle-extraction for
@@ -355,6 +459,7 @@ class TCPCLStreamParser:
         self._transfer_buffer: bytearray | None = None
         self._mode: str | None = None  # None (undecided), "v3", or "v4"
         self._v3_header_parsed = False
+        self._v4_header_parsed = False
 
     def _handle_segment(self, message: TCPCLv3DataSegment | TCPCLv4XferSegment) -> None:
         """Feed one data/transfer segment into the reassembly state machine.
@@ -395,7 +500,10 @@ class TCPCLStreamParser:
             with contextlib.suppress(ValueError, TypeError):
                 message.bpv7 = BPv7(message.payload)
 
-    def _feed_v3(self, out: list[TCPCL | TCPCLMessage | TCPCLv3ContactHeader]) -> None:
+    def _feed_v3(
+        self,
+        out: StreamElements,
+    ) -> None:
         if not self._v3_header_parsed:
             total = _v3_contact_header_len(self.buffer)
             if total is None or len(self.buffer) < total:
@@ -443,7 +551,7 @@ class TCPCLStreamParser:
         """
         if self.buffer and self.buffer[0] != ord("d"):
             byte = self.buffer[0]
-            msg = f"TCPCL: bad magic at offset 0: 0x{byte:02x}"
+            msg = f"TCPCLStreamParser: bad magic at offset 0: 0x{byte:02x}"
             raise ValueError(msg)
         prefix = MAGIC
         if len(self.buffer) < len(prefix) + 1:
@@ -451,13 +559,13 @@ class TCPCLStreamParser:
             for i, b in enumerate(self.buffer):
                 if b != prefix[i]:
                     byte = b
-                    msg = f"TCPCL: bad magic at offset {i}: 0x{byte:02x}"
+                    msg = f"TCPCLStreamParser: bad magic at offset {i}: 0x{byte:02x}"
                     raise ValueError(msg)
             return
         for i, b in enumerate(prefix):
             if self.buffer[i] != b:
                 byte = self.buffer[i]
-                msg = f"TCPCL: bad magic at offset {i}: 0x{byte:02x}"
+                msg = f"TCPCLStreamParser: bad magic at offset {i}: 0x{byte:02x}"
                 raise ValueError(msg)
         version = self.buffer[4]
         if version == TCPCLVersion.V3:
@@ -465,64 +573,61 @@ class TCPCLStreamParser:
         elif version == TCPCLVersion.V4:
             self._mode = "v4"
         else:
-            msg = f"TCPCL: unsupported version 0x{version:02x} at offset 4"
+            msg = f"TCPCLStreamParser: unsupported version 0x{version:02x} at offset 4"
             raise ValueError(msg)
 
-    def _feed_v4(
-        self, packets: list["TCPCL | TCPCLMessage | TCPCLv3ContactHeader"]
-    ) -> None:
-        # v4 path: resync on magic, silently skip undecodable frames.
+    def _feed_v4(self, packets: StreamElements) -> None:
+        # v4 path: contact header once, then fail-fast messages. No resync.
+        if not self._v4_header_parsed:
+            if len(self.buffer) < TCPCLV4_CONTACT_HEADER_SIZE:
+                return
+            header_bytes = bytes(self.buffer[:TCPCLV4_CONTACT_HEADER_SIZE])
+            header = TCPCLv4ContactHeader()
+            header.unpack(header_bytes)
+            # Only consume the header bytes once it decoded successfully.
+            del self.buffer[:TCPCLV4_CONTACT_HEADER_SIZE]
+            self._v4_header_parsed = True
+            packets.append(header)
+
         while True:
-            start_idx = self.buffer.find(MAGIC)
-            if start_idx == -1:
-                # Retain partial magic for split packets.
-                if len(self.buffer) > TCPCL_STREAM_SEARCH_MIN:
-                    del self.buffer[: len(self.buffer) - TCPCL_STREAM_SEARCH_MIN]
+            if not self.buffer:
                 return
-
-            if start_idx > 0:
-                del self.buffer[:start_idx]
-
-            if len(self.buffer) < TCPCL_STREAM_HEADER_SIZE:
+            offset = 0
+            msg_len = _v4_message_len(self.buffer, offset)
+            if msg_len is None:
                 return
-
-            length = struct.unpack(">I", self.buffer[5:9])[0]
-            total_len = TCPCL_STREAM_HEADER_SIZE + length
-
-            if len(self.buffer) < total_len:
+            if len(self.buffer) < msg_len:
                 return
+            msg_bytes = bytes(self.buffer[:msg_len])
+            msg_type_byte = msg_bytes[0]
+            msg_cls = MESSAGE_MAP[TCPCLVersion.V4, msg_type_byte]
+            msg = msg_cls()
+            msg.unpack(msg_bytes[1:])
+            # Only consume bytes once the message decoded successfully, so a
+            # failed parse leaves the offending bytes in the buffer.
+            del self.buffer[:msg_len]
 
-            packet_bytes = bytes(self.buffer[:total_len])
-            del self.buffer[:total_len]
-
-            try:
-                packet = TCPCL()
-                packet.unpack(packet_bytes)
-            except (ValueError, struct.error):
-                continue
-
-            message = packet.message
-            if isinstance(message, (TCPCLv3DataSegment, TCPCLv4XferSegment)):
-                self._handle_segment(message)
-            elif isinstance(message, (TCPCLv3Shutdown, TCPCLv4SessTerm)):
+            if isinstance(msg, TCPCLv4XferSegment):
+                self._handle_segment(msg)
+            elif isinstance(msg, TCPCLv4SessTerm):
                 # A terminated session cannot continue a transfer.
                 self._transfer_buffer = None
 
-            packets.append(packet)
+            packets.append(msg)
 
-    def feed(self, data: bytes) -> list["TCPCL | TCPCLMessage | TCPCLv3ContactHeader"]:
+    def feed(self, data: bytes) -> StreamElements:
         """Add data to the buffer and return any complete messages found.
 
-        v4 streams yield ``TCPCL`` instances; v3 streams yield
-        ``TCPCLv3ContactHeader`` (once) followed by bare v3 message
-        instances.
+        v4 streams yield ``TCPCLv4ContactHeader`` (once) followed by bare
+        v4 message instances; v3 streams yield ``TCPCLv3ContactHeader``
+        (once) followed by bare v3 message instances.
 
         Returns:
-            The list of parsed messages/packets found in ``data``.
+            The list of parsed messages found in ``data``.
 
         """
         self.buffer.extend(data)
-        packets: list[TCPCL | TCPCLMessage | TCPCLv3ContactHeader] = []
+        packets: StreamElements = []
 
         if self._mode is None:
             self._detect_mode()
