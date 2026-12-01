@@ -51,6 +51,7 @@ from bespokebpv7 import (
 from bespokebpv7.segments import (
     CancelSegment,
     DataSegment,
+    LTPSegment,
     ReportAckSegment,
     ReportSegment,
 )
@@ -250,3 +251,19 @@ def test_datasegment_short_payload_raises() -> None:
     )
     with pytest.raises(ValueError, match="Data Segment payload is"):
         DataSegment._structure(raw)
+
+
+def test_header_mutation_is_appended_after_fixed_header() -> None:
+    """Header mutation bytes follow the fixed LTP header fields."""
+    base = LTPSegment()._unstructure()
+    mutated = LTPSegment(header_mutation=b"\xee\xdd")._unstructure()
+
+    assert mutated == base + b"\xee\xdd"
+
+
+def test_report_ack_rejects_other_segment_type() -> None:
+    """A ReportAck parse rejects bytes that encode another segment type."""
+    raw = DataSegment()._unstructure()
+
+    with pytest.raises(ValueError, match="Expected REPORT_ACK"):
+        ReportAckSegment._structure(raw)
