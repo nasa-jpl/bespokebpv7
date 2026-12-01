@@ -47,6 +47,7 @@ from strategies import st_eid
 from bespokebpv7 import CRCType
 from bespokebpv7.block_enum import SchemeCode
 from bespokebpv7.utils import (
+    _parse_ipn_list,  # ruff: ignore[import-private-name]
     calculate_crc,
     decode_sdnv,
     encode_sdnv,
@@ -252,3 +253,30 @@ def test_parse_eid_string_rejects_non_string_non_list(bad_eid: object) -> None:
     """Non-string, non-list input raises TypeError."""
     with pytest.raises(TypeError, match="must be a string or a list"):
         parse_eid_string(bad_eid)  # type: ignore[arg-type]
+
+
+def test_calculate_crc_without_algorithm_returns_none() -> None:
+    """CRCType.NONE has no CRC algorithm, so calculate_crc returns None."""
+    assert calculate_crc([1, 0, 0, 0, b""], CRCType.NONE) is None
+
+
+def test_parse_eid_string_ipn_list_with_non_list_ssp_is_copied() -> None:
+    """An IPN list whose SSP is not a list is returned as an unchanged copy."""
+    eid = [SchemeCode.IPN, 5]
+    parsed = parse_eid_string(eid)
+
+    assert parsed == [SchemeCode.IPN, 5]
+    assert parsed is not eid
+
+
+def test_parse_eid_string_ipn_list_with_unexpected_ssp_length_is_copied() -> None:
+    """An IPN SSP list that is neither 2 nor 3 items is passed through unchanged."""
+    parsed = parse_eid_string([SchemeCode.IPN, [1, 2, 3, 4]])
+
+    assert parsed == [SchemeCode.IPN, [1, 2, 3, 4]]
+
+
+def test_parse_ipn_list_helper_rejects_empty_list() -> None:
+    """The IPN list helper rejects an empty list."""
+    with pytest.raises(ValueError, match="EID list is empty"):
+        _parse_ipn_list([])

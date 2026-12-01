@@ -55,7 +55,9 @@ from bespokebpv7 import (
     format_eid,
     parse_eid_string,
 )
+from bespokebpv7.block_enum import CRCType
 from bespokebpv7.blocks import (
+    BaseBlock,
     CanonicalBlock,
     CanonicalBlockInit,
     ExtensionBlocks,
@@ -326,3 +328,58 @@ def test_route_setter_still_accepts_strings() -> None:
     route = BundleRoute()
     route.source_eid = "ipn:2.7"
     assert route.source_eid == "ipn:2.7"
+
+
+def test_base_block_update_crc_without_crc_type_keeps_crc() -> None:
+    """update_crc does nothing when the block has no CRC type."""
+    block = BaseBlock(crc_type=CRCType.NONE, crc=b"\xab")
+    block.update_crc()
+
+    assert block.crc == b"\xab"
+
+
+def test_canonical_block_unstructure_encodes_non_bytes_data() -> None:
+    """A non-bytes data value is CBOR-encoded when the block is unstructured."""
+    block = CanonicalBlock(block_number=2, data=b"")
+    # Deliberate V&V: the declared type is bytes; a structured value must still encode.
+    block.data = [1, "two"]  # type: ignore[assignment]
+    wire = bundle_converter.unstructure(block)
+
+    assert wire[4] == cbor2.dumps([1, "two"])
+
+
+def test_canonical_block_unstructure_appends_crc_when_set() -> None:
+    """A CRC-protected block's unstructured form ends with its CRC value."""
+    block = CanonicalBlock(block_number=2, data=b"payload", crc_type=CRCType.CRC16)
+    block.update_crc()
+    wire = bundle_converter.unstructure(block)
+
+    assert len(wire) == 6  # ruff: ignore[magic-value-comparison]
+    assert wire[-1] == block.crc
+
+
+def test_primary_block_list_override_is_returned_verbatim() -> None:
+    """A primary block list override replaces the computed field layout."""
+    override = [7, 0, 0, [1, 0], [1, 1], [1, 2], [0, 0], 1000]
+    block = PrimaryBlock(list_override=override)
+
+    assert bundle_converter.unstructure(block) == override
+
+
+def test_primary_block_extra_elements_are_appended() -> None:
+    """Extra elements are appended after the standard primary block fields."""
+    block = PrimaryBlock(extra_elements=[b"extra-1", 42])
+    wire = bundle_converter.unstructure(block)
+
+    assert wire[-2:] == [b"extra-1", 42]
+
+
+def test_block_type_missing_hook_rejects_booleans() -> None:
+    """BlockType._missing_ does not map booleans to UNKNOWN_BLOCK."""
+    assert BlockType._missing_(True) is None  # ruff: ignore[unnecessary-dunder-call, boolean-positional-value-in-call]
+    assert BlockType._missing_(False) is None  # ruff: ignore[unnecessary-dunder-call, boolean-positional-value-in-call]
+
+
+def test_block_type_missing_hook_maps_unknown_integers() -> None:
+    """BlockType._missing_ maps an unrecognized integer to UNKNOWN_BLOCK."""
+    assert BlockType._missing_(999) is BlockType.UNKNOWN_BLOCK  # ruff: ignore[unnecessary-dunder-call]
