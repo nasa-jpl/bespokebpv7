@@ -316,3 +316,16 @@ def test_dest_seq_admin_encoding_stable(dest: str, dest_cbor: list[Any]) -> None
     ]
     assert cbor2.loads(ccs.data) == expected_payload
     assert ccs.data == cbor2.dumps(expected_payload)
+
+
+@given(first=cr_sequence_strategy(), second=cr_sequence_strategy())
+def test_add_report_same_reason_appends_to_existing_list(
+    first: CRBundleSequence, second: CRBundleSequence
+) -> None:
+    """Adding a second report under an existing reason keeps both sequences in order."""
+    reason = next(iter(ReportReason))
+    record = CompressedReportSignal()
+    record.add_report(reason, first)
+    record.add_report(reason, second)
+
+    assert record.reports[reason] == [first, second]

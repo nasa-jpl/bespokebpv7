@@ -58,6 +58,7 @@ from bespokebpv7.bundle_params import (
     CTBundleSequence,
     EndpointID,
     StatusAssertion,
+    _is_rfc_endpoint_list,  # ruff: ignore[import-private-name]
 )
 from bespokebpv7.utils import LOCAL_NODE
 
@@ -249,3 +250,17 @@ def test_status_assertion_structure_rejects_empty_array() -> None:
     """An empty status assertion array raises ValueError, not IndexError."""
     with pytest.raises(ValueError, match="Status assertion array is empty"):
         StatusAssertion._structure([])
+
+
+def test_is_rfc_endpoint_list_rejects_boolean_scheme() -> None:
+    """A boolean scheme is not an RFC endpoint pair, so it stays raw."""
+    assert _is_rfc_endpoint_list([True, 0]) is False
+    assert _is_rfc_endpoint_list([False, 0]) is False
+
+
+def test_endpoint_id_raw_passthrough_str_and_cbor_round_trip() -> None:
+    """A non-RFC endpoint stays raw: str() shows it and to_cbor() re-emits it."""
+    eid = EndpointID.from_value([True, 0])
+
+    assert str(eid) == str([True, 0])
+    assert eid.to_cbor() == [True, 0]

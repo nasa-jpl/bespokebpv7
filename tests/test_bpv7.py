@@ -56,6 +56,8 @@ from bespokebpv7 import (
     format_eid,
     parse_eid_string,
 )
+from bespokebpv7.admin_records import CompressedReportSignal
+from bespokebpv7.block_enum import AdminRecordType, BlockFlags
 from bespokebpv7.blocks import CanonicalBlock, CanonicalBlockInit, PrimaryBlock
 from bespokebpv7.bundle_params import (
     BundleFragmentation,
@@ -540,3 +542,60 @@ def test_bpv7_unpack_wraps_block_field_type_errors() -> None:
 
     with pytest.raises(ValueError, match="malformed field types"):
         BPv7(raw_bytes)
+
+
+def test_bytes_uses_raw_primary_override() -> None:
+    """A raw primary override is emitted verbatim inside the indefinite array."""
+    bundle = BPv7()
+    bundle.primary_block.raw_override = b"\x88RAWPRIMARY"
+
+    assert bytes(bundle) == b"\x9f\x88RAWPRIMARY\xff"
+
+
+def test_len_matches_serialized_length() -> None:
+    """len() reports the size of the serialized bundle."""
+    bundle = BPv7()
+    bundle.add_payload_block(b"hello")
+
+    assert len(bundle) == len(bytes(bundle))
+
+
+def test_add_payload_block_keeps_nonzero_flags() -> None:
+    """Non-empty payload block flags are stored on the payload block."""
+    bundle = BPv7()
+    bundle.add_payload_block(b"hello", flags=BlockFlags.REPLICATE_FRAGMENT)
+
+    assert int(bundle.blocks[BlockType.PAYLOAD_BLOCK].flags) == int(
+        BlockFlags.REPLICATE_FRAGMENT
+    )
+
+
+def test_add_canonical_block_uses_supplied_flags() -> None:
+    """An explicit block_flags entry is applied to the added canonical block."""
+    bundle = BPv7()
+    bundle.add_canonical_block(
+        {"block_type": BlockType.HOP_COUNT, "block_flags": BlockFlags.DISCARD_BLOCK},
+        cbor2.dumps([16, 0]),
+    )
+
+    assert int(bundle.blocks[BlockType.HOP_COUNT].flags) == int(
+        BlockFlags.DISCARD_BLOCK
+    )
+
+
+def test_resolve_block_class_selects_admin_record_by_type() -> None:
+    """An admin-record payload resolves to the class registered for its record type."""
+    bundle = BPv7()
+    bundle.primary_block.adu_is_admin = True
+    exts = [
+        None,
+        None,
+        None,
+        None,
+        cbor2.dumps([int(AdminRecordType.COMPRESSED_REPORT_SIGNAL), {}]),
+    ]
+
+    assert (
+        bundle._resolve_block_class(exts, BlockType.PAYLOAD_BLOCK)
+        is CompressedReportSignal
+    )
