@@ -130,7 +130,7 @@ def flag_property(flag_bit: BundleFlags | BlockFlags) -> property:
     def getter(self: BaseBlock) -> bool:
         return bool(self.flags & flag_bit)
 
-    def setter(self: BaseBlock, value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument]
+    def setter(self: BaseBlock, value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter]
         if value:
             self.set_flag(flag_bit)
         else:

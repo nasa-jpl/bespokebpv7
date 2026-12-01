@@ -245,7 +245,7 @@ def creb_flag_property(flag_bit: CREBFlags) -> property:
     def getter(self: "CompressedReportingExt") -> bool:
         return bool(self.status_report_flags & flag_bit)  # type: ignore[arg-type,operator]
 
-    def setter(self: "CompressedReportingExt", value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument]
+    def setter(self: "CompressedReportingExt", value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter]
         if value:
             self.set_status_flag(flag_bit)
         else:

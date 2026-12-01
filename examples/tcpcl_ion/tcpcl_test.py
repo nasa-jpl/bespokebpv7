@@ -15,7 +15,7 @@
 ------------------------------------
 
 *****************************************************************************
-  Title: TCPCL Integration Test Suite
+  Title: TCPCLv3 Integration Test Suite
   Author: Nate Richard
   Modified: 11/24/2026
   Company: JPL
@@ -64,54 +64,56 @@ DEFAULT_OUTDUCT_PORT = 2113
 DEFAULT_INDUCT_PORT = 3113
 
 
-class TCPCLIntegrationError(Exception):
-    """Base exception for TCPCL integration test failures."""
+class TCPCLv3IntegrationError(Exception):
+    """Base exception for TCPCLv3 integration test failures."""
 
 
-class BundleTransferTestError(TCPCLIntegrationError, AssertionError):
-    """Raised when an ION TCPCL interoperability test assertion fails."""
+class TCPCLv3BundleTransferTestError(TCPCLv3IntegrationError, AssertionError):
+    """Raised when an ION TCPCLv3 interoperability test assertion fails."""
 
     @classmethod
-    def server_bind_timeout(cls, host: str, port: int) -> "BundleTransferTestError":
+    def server_bind_timeout(
+        cls, host: str, port: int
+    ) -> "TCPCLv3BundleTransferTestError":
         """
-        Create an error when the local TCPCL server fails to bind in time.
+        Create an error when the local TCPCLv3 server fails to bind in time.
 
         Returns:
-            Configured ``BundleTransferTestError`` instance.
+            Configured ``TCPCLv3BundleTransferTestError`` instance.
 
         """
         return cls(f"Test server failed to bind on {host}:{port}")
 
     @classmethod
-    def transfer_failed(cls, errors: list[str]) -> "BundleTransferTestError":
+    def transfer_failed(cls, errors: list[str]) -> "TCPCLv3BundleTransferTestError":
         """
         Create an error summarizing bundle transfer failures or timeouts.
 
         Returns:
-            Configured ``BundleTransferTestError`` instance.
+            Configured ``TCPCLv3BundleTransferTestError`` instance.
 
         """
         detail = "; ".join(errors) if errors else "No bundle received before timeout"
         return cls(f"ION bundle transfer failed: {detail}")
 
     @classmethod
-    def malformed_accepted(cls) -> "BundleTransferTestError":
+    def malformed_accepted(cls) -> "TCPCLv3BundleTransferTestError":
         """
-        Create an error when ION accepts a malformed TCPCL contact header.
+        Create an error when ION accepts a malformed TCPCLv3 contact header.
 
         Returns:
-            Configured ``BundleTransferTestError`` instance.
+            Configured ``TCPCLv3BundleTransferTestError`` instance.
 
         """
         return cls("ION unexpectedly accepted a malformed contact header")
 
     @classmethod
-    def peer_unresponsive(cls) -> "BundleTransferTestError":
+    def peer_unresponsive(cls) -> "TCPCLv3BundleTransferTestError":
         """
         Create an error when ION fails to respond after a malformed frame test.
 
         Returns:
-            Configured ``BundleTransferTestError`` instance.
+            Configured ``TCPCLv3BundleTransferTestError`` instance.
 
         """
         return cls("ION failed to respond after malformed frame test")
@@ -128,7 +130,7 @@ class ExpectedBundle:
 
 @dataclass
 class ServerSessionState:
-    """Synchronization events and error tracking for the TCPCL test server."""
+    """Synchronization events and error tracking for the TCPCLv3 test server."""
 
     ready_event: threading.Event = field(default_factory=threading.Event)
     received_event: threading.Event = field(default_factory=threading.Event)
@@ -332,7 +334,7 @@ def _handle_connection(
         try:
             events = parser.feed(data)
         except ValueError as exc:
-            state.errors.append(f"TCPCL parse error: {exc}")
+            state.errors.append(f"TCPCLv3 parse error: {exc}")
             return
 
         for event in events:
@@ -479,12 +481,12 @@ def test_bundle_transfer(args: argparse.Namespace) -> None:
     server_thread.start()
 
     if not state.ready_event.wait(timeout=3.0):
-        raise BundleTransferTestError.server_bind_timeout(host, outduct_port)
+        raise TCPCLv3BundleTransferTestError.server_bind_timeout(host, outduct_port)
 
     send_tcpcl_bundle(host, ion_port, bundle_bytes)
 
     if not state.received_event.wait(timeout=10.0) or state.errors:
-        raise BundleTransferTestError.transfer_failed(state.errors)
+        raise TCPCLv3BundleTransferTestError.transfer_failed(state.errors)
 
     server_thread.join(timeout=2.0)
 
@@ -511,7 +513,7 @@ def _read_peer_eid(sock: socket.socket) -> str | None:
 
 def test_malformed_frame(args: argparse.Namespace) -> None:
     """
-    Verify ION tcpcli rejects malformed TCPCL frames without crashing.
+    Verify ION tcpcli rejects malformed TCPCLv3 frames without crashing.
 
     ION (RFC 7242 §4) sends its contact header immediately on connect,
     before receiving any bytes from us, so the greeting is consumed first;
@@ -534,12 +536,12 @@ def test_malformed_frame(args: argparse.Namespace) -> None:
             # recv() can return a partial greeting.
             _read_peer_eid(s)
         except TimeoutError:
-            raise BundleTransferTestError.peer_unresponsive() from None
+            raise TCPCLv3BundleTransferTestError.peer_unresponsive() from None
         s.sendall(b"garbage data that is not tcpcl")
         with contextlib.suppress(TimeoutError, ConnectionResetError, BrokenPipeError):
             resp = s.recv(1024)
             if resp:
-                raise BundleTransferTestError.malformed_accepted()
+                raise TCPCLv3BundleTransferTestError.malformed_accepted()
 
     time.sleep(0.2)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -548,7 +550,7 @@ def test_malformed_frame(args: argparse.Namespace) -> None:
         s.sendall(build_contact_header(local_eid="ipn:3.0"))
         peer_eid = _read_peer_eid(s)
         if not peer_eid:
-            raise BundleTransferTestError.peer_unresponsive()
+            raise TCPCLv3BundleTransferTestError.peer_unresponsive()
         with contextlib.suppress(OSError):
             s.sendall(build_shutdown())
 
@@ -572,7 +574,7 @@ def main() -> None:
     args = parser.parse_args()
 
     print(
-        f"Running ION TCPCL integration tests "
+        f"Running ION TCPCLv3 integration tests "
         f"(server={args.host}:{args.port}, ion_induct={args.host}:{args.ion_port})..."
     )
     test_bundle_transfer(args)

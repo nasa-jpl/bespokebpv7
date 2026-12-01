@@ -83,7 +83,7 @@ def asb_flag_property(flag_bit: SecurityContextFlags) -> property:
     def getter(self: "AbstractSecurityBlock") -> bool:
         return bool(self.security_context_flags & flag_bit)
 
-    def setter(self: "AbstractSecurityBlock", value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument]
+    def setter(self: "AbstractSecurityBlock", value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter]
         if value:
             self.set_context_flag(flag_bit)
         else:
@@ -104,7 +104,7 @@ def integrity_flag_property(flag_bit: IntegrityScopeFlags) -> property:
     def getter(self: "BlockIntegrityBlock") -> bool:
         return bool(self.integrity_scope_flags & flag_bit)
 
-    def setter(self: "BlockIntegrityBlock", value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument]
+    def setter(self: "BlockIntegrityBlock", value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter]
         if value:
             self.set_scope_flag(flag_bit)
         else:
@@ -125,7 +125,7 @@ def aad_flag_property(flag_bit: AADScopeFlags) -> property:
     def getter(self: "BlockConfidentialityBlock") -> bool:
         return bool(self.aad_scope_flags & flag_bit)
 
-    def setter(self: "BlockConfidentialityBlock", value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument]
+    def setter(self: "BlockConfidentialityBlock", value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter]
         if value:
             self.set_scope_flag(flag_bit)
         else:

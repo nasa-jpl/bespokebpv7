@@ -61,17 +61,26 @@ from bespokebpv7.bundle_params import (
     CTBundleSequence,
     StatusAssertion,
 )
-from bespokebpv7.tcpcl import TCPCL
+from bespokebpv7.tcpcl import TCPCLv4
 from bespokebpv7.tcpcl_enum import (
+    TCPCLv4ContactFlags,
     TCPCLv4MessageType,
     TCPCLVersion,
 )
 from bespokebpv7.tcpcl_messages import (
+    TCPCLv3ContactHeader,
     TCPCLv3DataSegment,
+    TCPCLv3Keepalive,
+    TCPCLv3Shutdown,
+    TCPCLv4ContactHeader,
     TCPCLv4Keepalive,
+    TCPCLv4MsgReject,
     TCPCLv4SessInit,
+    TCPCLv4SessionExtensionItem,
     TCPCLv4SessTerm,
+    TCPCLv4TransferExtensionItem,
     TCPCLv4XferAck,
+    TCPCLv4XferRefuse,
     TCPCLv4XferSegment,
 )
 
@@ -252,7 +261,7 @@ st_reception_claims = st.lists(
 )
 
 # ==========================================
-# TCPCL Strategies
+# TCPCLv3/TCPCLv4 Strategies
 # ==========================================
 
 st_tcpclv4_msg_type = st.sampled_from(TCPCLv4MessageType)
@@ -271,8 +280,49 @@ def st_eid_text() -> st.SearchStrategy[str]:
     )
 
 
+def st_tcpclv3_contact_header() -> st.SearchStrategy[TCPCLv3ContactHeader]:
+    """Generate TCPCLv3 contact headers with valid flag/keepalive ranges.
+
+    Returns:
+        Strategy of TCPCLv3ContactHeader instances
+
+    """
+    return st.builds(
+        TCPCLv3ContactHeader,
+        flags=st.integers(min_value=0, max_value=0xFF),
+        keepalive_interval=st.integers(min_value=0, max_value=0xFFFF),
+        local_eid=st_eid_text(),
+    )
+
+
+def st_tcpclv3_keepalive() -> st.SearchStrategy[TCPCLv3Keepalive]:
+    """Generate TCPCLv3 Keepalive messages.
+
+    Returns:
+        Strategy of TCPCLv3 Keep Alive packets
+
+    """
+    return st.builds(TCPCLv3Keepalive)
+
+
+def st_tcpclv3_shutdown() -> st.SearchStrategy[TCPCLv3Shutdown]:
+    """Generate TCPCLv3 Shutdown messages covering all flag combinations.
+
+    Returns:
+        Strategy of TCPCLv3 Shutdown packets
+
+    """
+    return st.builds(
+        TCPCLv3Shutdown,
+        reason=st.one_of(st.none(), st.integers(min_value=0, max_value=0xFF)),
+        reconnection_delay=st.one_of(
+            st.none(), st.integers(min_value=0, max_value=2**32 - 1)
+        ),
+    )
+
+
 def st_tcpclv3_data_segment() -> st.SearchStrategy[TCPCLv3DataSegment]:
-    """Generate TCPCL v3 Data Segment messages honoring flag constraints.
+    """Generate TCPCLv3 Data Segment messages honoring flag constraints.
 
     Returns:
         Strategy of TCPCLv3 Data Segments
@@ -286,8 +336,38 @@ def st_tcpclv3_data_segment() -> st.SearchStrategy[TCPCLv3DataSegment]:
     )
 
 
+def st_tcpclv4_ext_item() -> st.SearchStrategy[TCPCLv4SessionExtensionItem]:
+    """Generate TCPCLv4 session extension items.
+
+    Returns:
+        Strategy of TCPCLv4SessionExtensionItem TLVs
+
+    """
+    return st.builds(
+        TCPCLv4SessionExtensionItem,
+        flags=st.integers(min_value=0, max_value=0xFF),
+        item_type=st.integers(min_value=0, max_value=0xFFFF),
+        item_value=st.binary(max_size=32),
+    )
+
+
+def st_tcpclv4_transfer_ext_item() -> st.SearchStrategy[TCPCLv4TransferExtensionItem]:
+    """Generate TCPCLv4 transfer extension items (RFC 9174 Sec 5.2.5).
+
+    Returns:
+        Strategy of TCPCLv4TransferExtensionItem TLVs
+
+    """
+    return st.builds(
+        TCPCLv4TransferExtensionItem,
+        flags=st.integers(min_value=0, max_value=0xFF),
+        item_type=st.integers(min_value=0, max_value=0xFFFF),
+        item_value=st.binary(max_size=32),
+    )
+
+
 def st_tcpclv4_sess_init() -> st.SearchStrategy[TCPCLv4SessInit]:
-    """Generate TCPCL v4 Session Init messages with bounded random payloads.
+    """Generate TCPCLv4 Session Init messages with bounded random payloads.
 
     Returns:
         Strategy of TCPCLv4 Init messages
@@ -295,25 +375,26 @@ def st_tcpclv4_sess_init() -> st.SearchStrategy[TCPCLv4SessInit]:
     """
     return st.builds(
         TCPCLv4SessInit,
-        payload=st.binary(max_size=256),
+        keepalive_interval=st.integers(min_value=0, max_value=2**16 - 1),
+        segment_mru=st.integers(min_value=0, max_value=2**64 - 1),
+        transfer_mru=st.integers(min_value=0, max_value=2**64 - 1),
+        node_id=st.binary(max_size=64),
+        session_extension_items=st.lists(st_tcpclv4_ext_item(), max_size=3),
     )
 
 
 def st_tcpclv4_keepalive() -> st.SearchStrategy[TCPCLv4Keepalive]:
-    """Generate TCPCL v4 Keepalive messages with bounded random payloads.
+    """Generate TCPCLv4 Keepalive messages.
 
     Returns:
         Strategy of TCPCLv4 Keep Alives
 
     """
-    return st.builds(
-        TCPCLv4Keepalive,
-        payload=st.binary(max_size=256),
-    )
+    return st.builds(TCPCLv4Keepalive)
 
 
 def st_tcpclv4_sess_term() -> st.SearchStrategy[TCPCLv4SessTerm]:
-    """Generate TCPCL v4 Session Termination messages with bounded random payloads.
+    """Generate TCPCLv4 Session Termination messages with bounded random payloads.
 
     Returns:
         Strategy of TCPCLv4 Termination messages
@@ -321,12 +402,41 @@ def st_tcpclv4_sess_term() -> st.SearchStrategy[TCPCLv4SessTerm]:
     """
     return st.builds(
         TCPCLv4SessTerm,
-        payload=st.binary(max_size=256),
+        flags=st.integers(min_value=0, max_value=0xFF),
+        reason=st.integers(min_value=0, max_value=0xFF),
+    )
+
+
+def st_tcpclv4_msg_reject() -> st.SearchStrategy[TCPCLv4MsgReject]:
+    """Generate TCPCLv4 Message Rejection messages.
+
+    Returns:
+        Strategy of TCPCLv4MsgReject messages
+
+    """
+    return st.builds(
+        TCPCLv4MsgReject,
+        reason=st.integers(min_value=0, max_value=0xFF),
+        rejected_message_header=st.integers(min_value=0, max_value=0xFF),
+    )
+
+
+def st_tcpclv4_xfer_refuse() -> st.SearchStrategy[TCPCLv4XferRefuse]:
+    """Generate TCPCLv4 Transfer Refuse messages.
+
+    Returns:
+        Strategy of TCPCLv4XferRefuse messages
+
+    """
+    return st.builds(
+        TCPCLv4XferRefuse,
+        reason=st.integers(min_value=0, max_value=0xFF),
+        transfer_id=st.integers(min_value=0, max_value=2**64 - 1),
     )
 
 
 def st_tcpclv4_xfer_segment() -> st.SearchStrategy[TCPCLv4XferSegment]:
-    """Generate TCPCL v4 Transfer Segment messages honoring RFC 9174 constraints.
+    """Generate TCPCLv4 Transfer Segment messages honoring RFC 9174 constraints.
 
     ``transfer_extension_items`` is only ever serialized by ``__bytes__`` when
     ``s_flag`` is set (RFC 9174 Sec 5.2.2 places the Transfer Extension Items
@@ -342,7 +452,18 @@ def st_tcpclv4_xfer_segment() -> st.SearchStrategy[TCPCLv4XferSegment]:
     """
 
     def _build(s_flag: bool) -> st.SearchStrategy[TCPCLv4XferSegment]:
-        ext_items_strategy = st.binary(max_size=64) if s_flag else st.just(b"")
+        # RFC 9174 Sec 5.2.2: the list is a sequence of whole TLV items. The
+        # parser rejects a list whose item length overruns it, so generate
+        # well-formed items only.
+        ext_item = st.builds(
+            TCPCLv4TransferExtensionItem,
+            flags=st.integers(min_value=0, max_value=0xFF),
+            item_type=st.integers(min_value=0, max_value=0xFFFF),
+            item_value=st.binary(max_size=32),
+        ).map(bytes)
+        ext_items_strategy = (
+            st.lists(ext_item, max_size=4).map(b"".join) if s_flag else st.just(b"")
+        )
         return st.builds(
             TCPCLv4XferSegment,
             s_flag=st.just(s_flag),
@@ -356,7 +477,7 @@ def st_tcpclv4_xfer_segment() -> st.SearchStrategy[TCPCLv4XferSegment]:
 
 
 def st_tcpclv4_xfer_ack() -> st.SearchStrategy[TCPCLv4XferAck]:
-    """Generate TCPCL v4 Transfer Ack messages honoring RFC 9174 constraints.
+    """Generate TCPCLv4 Transfer Ack messages honoring RFC 9174 constraints.
 
     Returns:
         Strategy of TCPCLv4 Acks
@@ -371,14 +492,32 @@ def st_tcpclv4_xfer_ack() -> st.SearchStrategy[TCPCLv4XferAck]:
     )
 
 
-# Registry mapping (version, message_type) -> strategy for building the message.
+# Registry mapping v4 message type -> strategy for building the message.
 _V4_MSG_STRATEGIES = {
     TCPCLv4MessageType.SESS_INIT: st_tcpclv4_sess_init,
     TCPCLv4MessageType.KEEPALIVE: st_tcpclv4_keepalive,
     TCPCLv4MessageType.SESS_TERM: st_tcpclv4_sess_term,
     TCPCLv4MessageType.XFER_SEGMENT: st_tcpclv4_xfer_segment,
     TCPCLv4MessageType.XFER_ACK: st_tcpclv4_xfer_ack,
+    TCPCLv4MessageType.XFER_REFUSE: st_tcpclv4_xfer_refuse,
+    TCPCLv4MessageType.MSG_REJECT: st_tcpclv4_msg_reject,
 }
+
+
+def st_tcpclv4_contact_header() -> st.SearchStrategy[TCPCLv4ContactHeader]:
+    """Generate TCPCLv4 contact headers (CAN_TLS is the only defined flag).
+
+    Returns:
+        Strategy of TCPCLv4ContactHeader instances
+
+    """
+    return st.one_of(
+        st.builds(TCPCLv4ContactHeader, flags=st.just(0)),
+        st.builds(
+            TCPCLv4ContactHeader,
+            flags=st.just(int(TCPCLv4ContactFlags.CAN_TLS)),
+        ),
+    )
 
 
 def st_bpv7_bundle() -> st.SearchStrategy[bytes]:
@@ -430,22 +569,22 @@ def _build_bpv7_bundle_bytes(
 
 
 @st.composite
-def st_tcpcl_packet(draw: st.DrawFn) -> TCPCL:  # type: ignore[empty-body]
-    """Build a v4 TCPCL packet with a random valid message.
+def st_tcpcl_packet(draw: st.DrawFn) -> TCPCLv4:
+    """Build a v4 TCPCLv4 packet wrapping a random valid message.
 
     Draws a message_type and constructs the inner message via the matching
-    strategy. The resulting TCPCL object round-trips through bytes() /
-    unpack(). v3 messages are not wrapped in TCPCL (RFC 7242 has no
-    per-message framing); use the v3 strategies directly instead.
+    strategy. The resulting TCPCLv4 object round-trips through bytes() /
+    unpack(). v3 messages are not wrapped (RFC 7242 has no per-message
+    framing); use the v3 strategies directly instead.
 
     Returns:
-        Constructed TCPCL packet
+        Constructed TCPCLv4 packet
 
     """
     msg_type = draw(st_tcpclv4_msg_type)
     msg = draw(_V4_MSG_STRATEGIES[msg_type]())
 
-    pkt = TCPCL()
+    pkt = TCPCLv4()
     pkt.version = TCPCLVersion.V4
     pkt.message_type = msg_type
     pkt.message = msg
