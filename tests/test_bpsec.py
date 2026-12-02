@@ -195,7 +195,7 @@ def test_bib_additional_flags(initial_flags: int) -> None:
     assert IntegrityScopeFlags(0) <= bib.integrity_scope_flags <= IntegrityScopeFlags(7)
 
 
-@given(inner_items=st.lists(st.integers(min_value=0, max_value=9), max_size=3))
+@given(inner_items=st.lists(st.integers(min_value=0, max_value=9), max_size=4))
 def test_bib_decode_raises_value_error_on_truncated_security_data(
     inner_items: list[int],
 ) -> None:
