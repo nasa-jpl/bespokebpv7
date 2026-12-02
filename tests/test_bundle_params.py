@@ -136,12 +136,14 @@ def test_base_status_report_structure_raises_on_short_list() -> None:
         BaseStatusReport._structure(truncated_data)
 
 
-def test_bundle_status_information_structure_rejects_short_list() -> None:
-    """Verify that BundleStatusInformation._structure() raises ValueError on lists
-    shorter than 4 instead of raising IndexError when indexing missing elements.
+@given(length=st.integers(min_value=0, max_value=3))
+def test_bundle_status_information_structure_rejects_short_list(length: int) -> None:
+    """Lists shorter than 4 raise ValueError, not IndexError, at every length below 4.
+
+    Length 3 is the boundary: one element short of the required 4.
     """
     # BundleStatusInformation requires 4 status assertion sub-lists
-    truncated_data: list[list[Any]] = [[], []]
+    truncated_data: list[list[Any]] = [[] for _ in range(length)]
     with pytest.raises(
         ValueError, match="BundleStatusInformation requires at least 4 elements"
     ):
