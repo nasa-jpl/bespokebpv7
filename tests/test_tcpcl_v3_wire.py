@@ -41,7 +41,8 @@
 *****************************************************************************
 """
 
-import sys
+import importlib.util
+import struct
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -51,10 +52,16 @@ from hypothesis import strategies as st
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_DIR = REPO_ROOT / "examples" / "tcpcl_ion"
-if str(EXAMPLE_DIR) not in sys.path:
-    sys.path.insert(0, str(EXAMPLE_DIR))
 
-import tcpcl_test  # type: ignore[import-not-found]  # ruff: ignore[module-import-not-at-top-of-file]
+# Load the example by file path so sys.path is not changed at import time.
+# tcpcl_test imports only the standard library and bespokebpv7.
+_example_spec = importlib.util.spec_from_file_location(
+    "tcpcl_test", EXAMPLE_DIR / "tcpcl_test.py"
+)
+assert _example_spec is not None
+assert _example_spec.loader is not None
+tcpcl_test = importlib.util.module_from_spec(_example_spec)
+_example_spec.loader.exec_module(tcpcl_test)
 
 from bespokebpv7 import (  # ruff: ignore[module-import-not-at-top-of-file]
     BPv7,
