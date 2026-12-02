@@ -553,10 +553,11 @@ def test_bytes_uses_raw_primary_override() -> None:
     assert bytes(bundle) == b"\x9f\x88RAWPRIMARY\xff"
 
 
-def test_len_matches_serialized_length() -> None:
-    """len() reports the size of the serialized bundle."""
+@given(payload=st.binary(max_size=256))
+def test_len_matches_serialized_length(payload: bytes) -> None:
+    """len() reports the size of the serialized bundle for any payload."""
     bundle = BPv7()
-    bundle.add_payload_block(b"hello")
+    bundle.add_payload_block(payload)
 
     assert len(bundle) == len(bytes(bundle))
 
