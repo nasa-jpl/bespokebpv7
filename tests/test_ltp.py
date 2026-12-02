@@ -158,10 +158,11 @@ def test_ltp_str_reports_type_session_and_bundle() -> None:
     assert text_with_bundle.endswith(repr(ltp_packet.bpv7))
 
 
-def test_ltp_repr_wraps_segment_repr() -> None:
-    """Verify the REPR embeds the wrapped segment's REPR."""
+@given(session_originator=st.integers(min_value=0, max_value=10000))
+def test_ltp_repr_wraps_segment_repr(session_originator: int) -> None:
+    """Verify the REPR embeds the wrapped segment's REPR for any session originator."""
     report = ReportAckSegment()
-    report.session_originator = 3
+    report.session_originator = session_originator
     ltp_packet = LTP()
     ltp_packet.segment = report
     assert repr(ltp_packet) == f"LTP(segment={report!r})"
