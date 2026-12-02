@@ -158,6 +158,16 @@ def test_v3_contact_header_bytes_rejects_out_of_range_keepalive() -> None:
         bytes(hdr)
 
 
+def test_v3_contact_header_accepts_max_keepalive_and_flags() -> None:
+    """Keepalive and flags at their largest encodable values serialize unchanged."""
+    hdr = TCPCLv3ContactHeader()
+    hdr.keepalive_interval = 65535
+    hdr.flags = 255
+    parsed = _parse_header(bytes(hdr))
+    assert parsed.keepalive_interval == 65535  # ruff: ignore[magic-value-comparison]
+    assert parsed.flags == 255  # ruff: ignore[magic-value-comparison]
+
+
 def test_v3_contact_header_bytes_rejects_out_of_range_flags() -> None:
     """Serialization refuses flags that do not fit in one byte."""
     hdr = TCPCLv3ContactHeader()
@@ -260,8 +270,8 @@ def test_v3_data_segment_single_segment_extracts_bundle() -> None:
     assert bytes(parsed.bpv7) == bundle_bytes
 
 
-def test_v3_data_segment_serializes_bundle_attribute() -> None:
-    """An attached bundle is serialized in place of the stale raw payload."""
+def test_bytes_precedence_payload_vs_bpv7() -> None:
+    """An attached bpv7 bundle takes precedence over a stale raw payload."""
     bundle = BPv7()
     bundle.add_payload_block(b"world")
     seg = TCPCLv3DataSegment()
