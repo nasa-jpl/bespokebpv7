@@ -160,9 +160,10 @@ def test_calculate_crc() -> None:
 
 
 @pytest.mark.parametrize("crc_type", [CRCType.CRC16, CRCType.CRC32])
-def test_calculate_crc_uses_fill_value(crc_type: CRCType) -> None:
+@given(stale_crc=st.binary(max_size=8))
+def test_calculate_crc_uses_fill_value(crc_type: CRCType, stale_crc: bytes) -> None:
     """Hash the CRC field as its null fill, ignoring any stale value."""
-    stale = [1, 2, b"\x12\x34\x56\x78"]
+    stale = [1, 2, stale_crc]
     filled = [1, 2, crc_type.fill_value]
     assert calculate_crc(stale, crc_type) == calculate_crc(filled, crc_type)
 
