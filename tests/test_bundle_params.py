@@ -58,7 +58,6 @@ from bespokebpv7.bundle_params import (
     CTBundleSequence,
     EndpointID,
     StatusAssertion,
-    _is_rfc_endpoint_list,  # ruff: ignore[import-private-name]
 )
 from bespokebpv7.utils import LOCAL_NODE
 
@@ -253,9 +252,10 @@ def test_status_assertion_structure_rejects_empty_array() -> None:
 
 
 @given(scheme=st.booleans(), ssp=st.integers())
-def test_is_rfc_endpoint_list_rejects_boolean_scheme(scheme: bool, ssp: int) -> None:
-    """A boolean scheme is not an RFC endpoint pair, so it stays raw."""
-    assert _is_rfc_endpoint_list([scheme, ssp]) is False
+def test_endpoint_id_boolean_scheme_stays_raw(scheme: bool, ssp: int) -> None:
+    """A boolean scheme is not an RFC endpoint pair, so it passes through raw."""
+    eid = EndpointID.from_value([scheme, ssp])
+    assert eid.to_cbor() == [scheme, ssp]
 
 
 def test_endpoint_id_raw_passthrough_str_and_cbor_round_trip() -> None:
