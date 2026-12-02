@@ -118,11 +118,13 @@ def test_block_integrity_block_creation(
 
     assert bib.parm_present
 
-    for param in bib.security_parameters:
-        assert param.parm_id in [e.value for e in BIBParmEnum]
+    assert [p.parm_id for p in bib.security_parameters] == [
+        BIBParmEnum.SHA_VARIANT,
+        BIBParmEnum.WRAPPED_KEY,
+        BIBParmEnum.INTEGRITY_SCOPE_FLAGS,
+    ]
 
-    for result in bib.security_results:
-        assert result.result_id in [e.value for e in BIBResultEnum]
+    assert [r.result_id for r in bib.security_results] == [BIBResultEnum.EXPECTED_HMAC]
 
 
 @given(
