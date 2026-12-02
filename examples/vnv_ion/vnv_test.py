@@ -52,7 +52,8 @@ from bespokebpv7 import BlockType, BPv7, CRCType
 received_responses: list[bytes] = []
 
 
-# V&V Test Scenario: Requires ION node configured for echo behavior.
+# V&V Test Scenario: Requires the ION node configured for echo behavior, as set
+# up by `dotest` with `ipn.ipnrc` and `ipn.bprc` in examples/vnv_ion/3.ipn.udp/.
 def udp_receiver(stop: threading.Event, rport: int = 2113) -> None:
     """Listen for incoming UDP packets and parses them as BPv7 bundles."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:

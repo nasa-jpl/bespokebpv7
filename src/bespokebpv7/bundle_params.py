@@ -292,6 +292,8 @@ class BaseStatusReport:
 
     @status_src_eid.setter
     def status_src_eid(self, value: "EndpointID | str | list[Any]") -> None:
+        # Stored as the list form, not an EndpointID, so a malformed CBOR
+        # value survives unchanged for V&V passthrough.
         self._status_src_eid = eid_list_from_value(value)
 
     def _unstructure(self) -> list[Any]:
@@ -385,8 +387,16 @@ class EndpointID:
         """
         if isinstance(value, EndpointID):
             return value
-        if isinstance(value, str) or _is_rfc_endpoint_list(value):
+        if isinstance(value, str):
             scheme, ssp = parse_eid_string(value)
+            return cls(int(scheme), ssp)
+        if _is_rfc_endpoint_list(value):
+            try:
+                scheme, ssp = parse_eid_string(value)
+            except ValueError:
+                # Out-of-range values such as an IPN node beyond 32 bits are
+                # kept verbatim, matching the passthrough contract.
+                return cls(raw=copy.deepcopy(value))
             return cls(int(scheme), ssp)
         return cls(raw=copy.deepcopy(value))
 
@@ -404,8 +414,12 @@ class EndpointID:
     def __str__(self) -> str:
         """URI form of the endpoint ID.
 
+        For a raw-only value (malformed CBOR kept for passthrough) there is no
+        URI, so this returns the Python ``str()`` of the stored value. That
+        output is not a URI and is kept unchanged on purpose.
+
         Returns:
-            The endpoint ID as a URI string
+            The endpoint ID as a URI string, or the ``str()`` of a raw value
 
         """
         if self.scheme is None:

@@ -44,6 +44,7 @@ from typing import Any
 
 import cbor2
 import dpkt
+from cattrs.errors import ClassValidationError
 
 from bespokebpv7.admin_records import (
     ADMINFUNCTIONS,
@@ -297,7 +298,7 @@ class BPv7(dpkt.Packet):  # type: ignore[misc]
         block = self._resolve_block_class(exts, block_type)
         try:
             ext: CanonicalBlock = bundle_converter.structure(exts, block)
-        except (TypeError, IndexError, KeyError) as err:
+        except (TypeError, IndexError, KeyError, ClassValidationError) as err:
             msg = f"Canonical block {block_type.name} has malformed field types"
             raise ValueError(msg) from err
         return block_type, ext

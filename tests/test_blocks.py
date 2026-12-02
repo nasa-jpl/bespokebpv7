@@ -338,6 +338,15 @@ def test_base_block_update_crc_without_crc_type_keeps_crc() -> None:
     assert block.crc == b"\xab"
 
 
+@given(st.binary(min_size=0, max_size=8))
+def test_base_block_update_crc_without_crc_type_keeps_any_crc(crc: bytes) -> None:
+    """For any stored CRC value, update_crc leaves it unchanged when CRC is NONE."""
+    block = BaseBlock(crc_type=CRCType.NONE, crc=crc)
+    block.update_crc()
+
+    assert block.crc == crc
+
+
 def test_canonical_block_unstructure_encodes_non_bytes_data() -> None:
     """A non-bytes data value is CBOR-encoded when the block is unstructured."""
     block = CanonicalBlock(block_number=2, data=b"")
@@ -383,3 +392,15 @@ def test_block_type_missing_hook_rejects_booleans() -> None:
 def test_block_type_missing_hook_maps_unknown_integers() -> None:
     """BlockType._missing_ maps an unrecognized integer to UNKNOWN_BLOCK."""
     assert BlockType._missing_(999) is BlockType.UNKNOWN_BLOCK  # ruff: ignore[unnecessary-dunder-call]
+
+
+@given(st.integers(min_value=0, max_value=2**31 - 1))
+def test_block_type_missing_non_bool_property(value: int) -> None:
+    """Any non-bool integer absent from BlockType maps to UNKNOWN_BLOCK.
+
+    The booleans are excluded by the other test: ``True`` and ``False`` are
+    ints, so the _missing_ hook must reject them rather than map them here.
+    """
+    if value in BlockType._value2member_map_:
+        return
+    assert BlockType._missing_(value) is BlockType.UNKNOWN_BLOCK  # ruff: ignore[unnecessary-dunder-call]

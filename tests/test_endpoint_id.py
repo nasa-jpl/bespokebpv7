@@ -41,6 +41,8 @@ software to foreign countries or providing access to foreign persons.
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import bespokebpv7
 from bespokebpv7 import BPv7
@@ -66,6 +68,30 @@ def test_endpoint_id_raw_passthrough_malformed(wire: Any) -> None:
     eid = EndpointID.from_value(wire)
     assert eid.to_cbor() == wire
     assert EndpointID.from_value(eid.to_cbor()).to_cbor() == wire
+
+
+_PAIR_LEN = 2  # an RFC endpoint ID is exactly [scheme, ssp]
+_CBOR_SCALARS = st.one_of(
+    st.integers(),
+    st.binary(max_size=8),
+    st.text(max_size=8),
+    st.none(),
+    st.booleans(),
+)
+
+
+@given(
+    st.lists(_CBOR_SCALARS, max_size=6).filter(lambda items: len(items) != _PAIR_LEN)
+)
+def test_malformed_wire_form_passthrough_property(wire: list[Any]) -> None:
+    """Any list that is not a 2-element [scheme, ssp] pair is kept verbatim.
+
+    A list of any other length cannot be an RFC 9171 endpoint ID, so the value
+    must round-trip unchanged rather than be parsed.
+    """
+    eid = EndpointID.from_value(wire)
+    assert eid.scheme is None
+    assert eid.to_cbor() == wire
 
 
 def test_security_source_default_is_dtn_none_wire() -> None:

@@ -52,8 +52,9 @@ class TCPCLVersion(IntEnum):
 class TCPCLv3MessageType(IntEnum):
     """TCPCL v3 Message Types (RFC 7242, Section 5.1, Table 2).
 
-    The message type occupies the high nibble of the one-byte message header;
-    the low nibble carries per-message flags.
+    The member values are raw nibble values: each is the high nibble of the
+    one-byte message header, not a full byte. The low nibble carries per-message
+    flags.
     """
 
     DATA_SEGMENT = 0x1

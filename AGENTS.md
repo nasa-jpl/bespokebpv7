@@ -85,7 +85,7 @@ cd examples/<dir> && ./dotest  # Run specific example tests
 - **EIDs**: `EndpointID` (`bundle_params.py`) is the typed form; its CBOR wire form is `[scheme, ssp]`. Build one with `EndpointID.from_value()` (URI string or decoded CBOR), read it with `str()`, and encode with `to_cbor()`. Malformed CBOR is kept verbatim in `raw` and re-encoded unchanged (V&V passthrough). `parse_eid_string()` / `format_eid()` still use the list form.
 
 ### Implementation Details
-- **CRC**: Not automatic. Explicitly call `block.update_crc()` after modifications. `calculate_crc` hashes the CRC field as its null fill (`CRCType.fill_value`), so a stale CRC value does not change the result.
+- **CRC**: Not automatic. Explicitly call `block.update_crc()` after modifications. A stale CRC field value does not affect the computed CRC, because `calculate_crc` hashes `CRCType.fill_value` in place of the field.
 - **Ordering**: Canonical blocks use `OrderedDict`; payload should typically be last.
 - **dpkt**: `BPv7` implements `__bool__` and `__len__` for seamless `dpkt` integration.
 

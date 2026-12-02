@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
   - V3 parse errors out of `TCPCLStreamParser.feed()` are fatal: the parser
     raises `ValueError` (with byte offset and offending byte) and does not
     resynchronize; v4 retains its previous skip-on-error behavior.
-- **Wire format:** The default BPSec `security_source` now encodes as `[1, 0]` (`dtn:none`) instead of `[1, "none"]`, and `ipn:2.1` encodes as `[2, [2, 1]]`. Legacy decoded `[1, "none"]` values are kept and re-encoded unchanged. Fixes #90.
+- **Breaking change (wire format):** The default BPSec `security_source` now encodes as `[1, 0]` (`dtn:none`) instead of `[1, "none"]`, and `ipn:2.1` encodes as `[2, [2, 1]]`. Legacy decoded `[1, "none"]` values are kept and re-encoded unchanged. Fixes #90.
 - **Public API:** `EndpointID` (in `bundle_params`) is exported from `bespokebpv7`. `CTBundleSequence.dest_seq` is an `EndpointID` (was `int | list[Any]`). Encoding is unchanged.
 - **EID setters:** The EID setters on `BundleRoute`, `BaseStatusReport`, `CRBundleSequence`, and the extension classes (`PreviousNodeExt`, `CustodyTransferExt`, `CompressedReportingExt`) accept `EndpointID` as well as `str` and list input. Getters still return `str`.
 - **`calculate_crc`:** Replaces the CRC field with its null fill (`CRCType.fill_value`) before hashing, as its docstring stated. Callers in `bpv7.py` already passed the fill, so their output is unchanged. `blocks.py` `update_crc` output changes only when the stored CRC was not the null fill. Refs #44.

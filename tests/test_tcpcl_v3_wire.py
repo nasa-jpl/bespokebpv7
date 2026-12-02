@@ -90,6 +90,12 @@ def test_v3_contact_header_rejects_short_buffer() -> None:
         _parse_header(b"dtn!\x03")
 
 
+def test_v3_contact_header_empty_buffer_raises() -> None:
+    """An empty buffer is rejected as too short, not treated as valid."""
+    with pytest.raises(ValueError, match="buffer too short for contact header"):
+        _parse_header(b"")
+
+
 def test_v3_contact_header_rejects_bad_magic() -> None:
     """Magic other than b'dtn!' is rejected with the offending bytes shown."""
     buf = b"xxxx" + bytes([0x03, 0x00]) + b"\x00\x00" + b"\x00"

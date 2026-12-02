@@ -117,7 +117,9 @@ on, so any malformed input — unknown type nibble, truncated SDNV, bad
 contact header — raises `ValueError` (with the byte offset and offending
 byte in the message) out of `feed()`. The parser leaves the un-consumed
 bytes in its buffer; the caller must discard the parser and tear down the
-connection. v4's silent-skip behavior is unchanged.
+connection. To resume parsing on a new connection, create a new
+`TCPCLStreamParser()`; the parser has no reset method. v4's silent-skip
+behavior is unchanged.
 
 ## TCPCLv4 Framing (RFC 9174)
 
@@ -223,12 +225,9 @@ from the first bytes of the stream:
   bytes are discarded.
 - Anything else raises `ValueError`.
 
-**v3 parse errors are fatal**: the parser raises `ValueError` (carrying the
-byte offset and offending byte) and does not attempt to resynchronize — v3
-has no per-message magic to resync on. The caller must discard the parser
-and tear down the connection. v4 keeps its historical behavior: a frame
-that starts with `MAGIC` but fails to unpack is silently skipped
-(`except (ValueError, struct.error): continue`).
+v3 parse errors are fatal, as described in the v3 stream section above. v4
+keeps its historical behavior: a frame that starts with `MAGIC` but fails to
+unpack is silently skipped (`except (ValueError, struct.error): continue`).
 
 ## BPv7 Bundle Extraction
 

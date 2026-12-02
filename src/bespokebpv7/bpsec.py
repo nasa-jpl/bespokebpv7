@@ -287,7 +287,13 @@ def _restore_scope_flags(
             scope_value = _index(scope_operand)
         except TypeError as err:
             raise ValueError(msg) from err
-        setattr(block, config.scope_attr, config.scope_enum(scope_value))
+        # Unknown scope values are rejected as malformed input, not passed through.
+        try:
+            scope_flags = config.scope_enum(scope_value)
+        except ValueError as err:
+            msg_scope = f"{msg}: invalid scope value {scope_value}"
+            raise ValueError(msg_scope) from err
+        setattr(block, config.scope_attr, scope_flags)
 
 
 def _structure_security_body(
@@ -310,6 +316,8 @@ def _structure_security_body(
     msg = f"{kind} security data is malformed"
     flags = _validate_security_data_header(sec_data, kind)
     try:
+        # Passed through unchecked on purpose: V&V tests send non-RFC values
+        # (AGENTS.md), so type validation is not applied here.
         block.security_targets = sec_data[0]
         block.security_context_id = sec_data[1]
         block.security_context_flags = SecurityContextFlags(flags)

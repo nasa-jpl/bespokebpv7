@@ -35,7 +35,14 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# Signals exit explicitly so the script does not continue after an interrupt;
+# the EXIT trap then runs cleanup once.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
+# bench.bprc and bench.ipnrc ship with placeholder ports 2113 (outduct) and
+# 3113 (induct). The sed commands below rewrite them to the test ports, and
+# cleanup restores 2113/3113 on exit.
 # Node 1 modification (Replacing the target port in ION config)
 sed -i "s/2113/${OUTDUCT_PORT}/g" "$NODE_DIR/bench.ipnrc"
 sed -i "s/2113/${OUTDUCT_PORT}/g" "$NODE_DIR/bench.bprc"
