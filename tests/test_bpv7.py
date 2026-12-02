@@ -562,27 +562,25 @@ def test_len_matches_serialized_length(payload: bytes) -> None:
     assert len(bundle) == len(bytes(bundle))
 
 
-def test_add_payload_block_keeps_nonzero_flags() -> None:
-    """Non-empty payload block flags are stored on the payload block."""
+@given(flag=st.sampled_from(list(BlockFlags)))
+def test_add_payload_block_keeps_nonzero_flags(flag: BlockFlags) -> None:
+    """Each defined non-empty payload block flag is stored on the payload block."""
     bundle = BPv7()
-    bundle.add_payload_block(b"hello", flags=BlockFlags.REPLICATE_FRAGMENT)
+    bundle.add_payload_block(b"hello", flags=flag)
 
-    assert int(bundle.blocks[BlockType.PAYLOAD_BLOCK].flags) == int(
-        BlockFlags.REPLICATE_FRAGMENT
-    )
+    assert int(bundle.blocks[BlockType.PAYLOAD_BLOCK].flags) == int(flag)
 
 
-def test_add_canonical_block_uses_supplied_flags() -> None:
-    """An explicit block_flags entry is applied to the added canonical block."""
+@given(flag=st.sampled_from(list(BlockFlags)))
+def test_add_canonical_block_uses_supplied_flags(flag: BlockFlags) -> None:
+    """Each defined block_flags value is applied to the added canonical block."""
     bundle = BPv7()
     bundle.add_canonical_block(
-        {"block_type": BlockType.HOP_COUNT, "block_flags": BlockFlags.DISCARD_BLOCK},
+        {"block_type": BlockType.HOP_COUNT, "block_flags": flag},
         cbor2.dumps([16, 0]),
     )
 
-    assert int(bundle.blocks[BlockType.HOP_COUNT].flags) == int(
-        BlockFlags.DISCARD_BLOCK
-    )
+    assert int(bundle.blocks[BlockType.HOP_COUNT].flags) == int(flag)
 
 
 def test_resolve_block_class_selects_admin_record_by_type() -> None:
