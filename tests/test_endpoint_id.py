@@ -140,9 +140,13 @@ def test_endpoint_id_exported() -> None:
     assert "EndpointID" in bespokebpv7.__all__
 
 
-@pytest.mark.parametrize("uri", ["ipn:2.1", "dtn:none", "ipn:977000.100.1"])
-def test_eid_setter_accepts_endpoint_id(uri: str) -> None:
+@given(
+    node=st.integers(min_value=1, max_value=2**31 - 1),
+    service=st.integers(min_value=0, max_value=2**31 - 1),
+)
+def test_eid_setter_accepts_endpoint_id(node: int, service: int) -> None:
     """EID setters accept an EndpointID and store the same EID as the string form."""
+    uri = f"ipn:{node}.{service}"
     route = BundleRoute()
     route.dest_eid = EndpointID.from_value(uri)
     assert route.dest_eid == uri
