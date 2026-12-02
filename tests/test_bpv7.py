@@ -217,8 +217,9 @@ def test_bpv7_unpack_crc_check() -> None:
         BPv7(tampered)
 
 
-def test_update_crc_ignores_stale_crc_value() -> None:
-    """update_crc yields the same CRC for a stale value as for the null fill."""
+@given(stale_crc=st.binary(min_size=2, max_size=2))
+def test_update_crc_ignores_stale_crc_value(stale_crc: bytes) -> None:
+    """update_crc gives the same CRC for any stale 2-byte value as for the fill."""
     bundle = BPv7()
     pb = bundle.primary_block
     pb.crc_type = CRCType.CRC16
@@ -226,7 +227,7 @@ def test_update_crc_ignores_stale_crc_value() -> None:
     pb.update_crc()
     expected = pb.crc
 
-    pb.crc = b"\xab\xcd"
+    pb.crc = stale_crc
     pb.update_crc()
     assert pb.crc == expected
 
