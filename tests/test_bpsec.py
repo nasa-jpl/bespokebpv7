@@ -378,9 +378,10 @@ def test_bib_decode_rejects_non_list_parameter_slot() -> None:
         bundle_converter.structure(canonical, BlockIntegrityBlock)
 
 
-def test_bib_decode_rejects_non_integer_scope_parameter() -> None:
+@given(value=st.text(max_size=8))
+def test_bib_decode_rejects_non_integer_scope_parameter(value: str) -> None:
     """An integrity scope parameter whose value is not an integer raises ValueError."""
-    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [[3, "x"]], [[]]])
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [[3, value]], [[]]])
     canonical = [BlockType.BIB.value, 2, 0, 0, inner]
 
     with pytest.raises(ValueError, match="BIB security data is malformed"):
