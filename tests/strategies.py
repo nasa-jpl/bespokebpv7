@@ -80,7 +80,7 @@ st_ipn_eid = st.builds(
     st.integers(min_value=1, max_value=2**32 - 1),
     st.integers(min_value=0, max_value=2**32 - 1),
 )
-st_dtn_eid = st.from_regex(r"^dtn:[a-zA-Z0-9]+$", fullmatch=True)
+st_dtn_eid = st.from_regex(r"dtn:[a-zA-Z0-9]+", fullmatch=True)
 st_eid = st.one_of(st_ipn_eid, st_dtn_eid)
 
 st_data = st.binary(max_size=1024)
