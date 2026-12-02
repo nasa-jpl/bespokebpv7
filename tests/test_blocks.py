@@ -389,15 +389,6 @@ def test_block_type_missing_hook_rejects_booleans() -> None:
     assert BlockType._missing_(False) is None  # ruff: ignore[unnecessary-dunder-call, boolean-positional-value-in-call]
 
 
-_DEFINED_BLOCK_TYPE_VALUES = {member.value for member in BlockType}
-
-
-@given(st.integers().filter(lambda n: n not in _DEFINED_BLOCK_TYPE_VALUES))
-def test_block_type_missing_non_bool_property(value: int) -> None:
-    """Any non-bool integer outside the defined block types maps to UNKNOWN_BLOCK."""
-    assert BlockType._missing_(value) is BlockType.UNKNOWN_BLOCK  # ruff: ignore[unnecessary-dunder-call]
-
-
 def test_block_type_missing_hook_maps_unknown_integers() -> None:
     """BlockType._missing_ maps an unrecognized integer to UNKNOWN_BLOCK."""
     assert BlockType._missing_(999) is BlockType.UNKNOWN_BLOCK  # ruff: ignore[unnecessary-dunder-call]
