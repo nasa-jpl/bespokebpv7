@@ -362,6 +362,9 @@ def _ext_with_data(ext_cls: type, data_items: list[Any]) -> Any:
 
     """
     wire = bundle_converter.unstructure(ext_cls(block_number=2))
+    # Index 4 is the block data slot in the canonical block layout (blocks.py);
+    # the serialized data it holds is bytes, so the slot is checked before replacing.
+    assert isinstance(wire[4], bytes)
     wire[4] = cbor2.dumps(data_items)
     return bundle_converter.structure(wire, ext_cls)
 

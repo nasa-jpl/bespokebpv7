@@ -253,12 +253,13 @@ def test_datasegment_short_payload_raises(declared: int, data: st.DataObject) ->
         DataSegment._structure(raw)
 
 
-def test_header_mutation_is_appended_after_fixed_header() -> None:
-    """Header mutation bytes follow the fixed LTP header fields."""
+@given(mutation=st.binary(max_size=16))
+def test_header_mutation_is_appended_after_fixed_header(mutation: bytes) -> None:
+    """Header mutation bytes follow the fixed LTP header fields, for any content."""
     base = LTPSegment()._unstructure()
-    mutated = LTPSegment(header_mutation=b"\xee\xdd")._unstructure()
+    mutated = LTPSegment(header_mutation=mutation)._unstructure()
 
-    assert mutated == base + b"\xee\xdd"
+    assert mutated == base + mutation
 
 
 def test_report_ack_rejects_other_segment_type() -> None:
