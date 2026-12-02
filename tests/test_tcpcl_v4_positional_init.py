@@ -54,7 +54,7 @@ import bespokebpv7.tcpcl as tcpcl_mod
 import bespokebpv7.tcpcl_messages as messages_mod
 from bespokebpv7.tcpcl_enum import TCPCLv4ContactFlags, TCPCLv4MessageType
 
-REFUSED_TRANSFER_ID = 7  # RFC 9174 reviewer example: XFER_REFUSE for ID 7
+REFUSED_TRANSFER_ID = 7  # XFER_REFUSE ID that positional construction must preserve
 TLV_TYPE_SAMPLE = 5  # arbitrary extension item type for keyword construction
 START_END_BITS = 0x03  # Table 5 START + END flags combined
 OVERRIDE_RESERVED = 0x08  # reserved bit used to exercise the override hook
@@ -87,7 +87,7 @@ def _xfer_segment_start(ext: bytes, payload: bytes = b"") -> bytes:
 
 
 # ==========================================
-# AC.1 positional construction preserves fields
+# Positional construction preserves fields
 # ==========================================
 
 
@@ -230,7 +230,7 @@ def test_xfer_segment_positional_construction_preserves_fields(
 
 
 # ==========================================
-# AC.2 transfer extension list boundaries
+# Transfer extension list boundaries
 # ==========================================
 
 
@@ -273,7 +273,7 @@ def test_sess_init_ext_item_overrun_rejected() -> None:
 
 
 # ==========================================
-# AC.3 stream parser rejects oversized extension lengths before buffering
+# Stream parser rejects oversized extension lengths before buffering
 # ==========================================
 
 _SESS_INIT_TYPE = TCPCLv4MessageType.SESS_INIT
