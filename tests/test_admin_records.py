@@ -43,7 +43,7 @@ from typing import Any
 
 import cbor2
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 from strategies import (
     base_status_report_strategy,
@@ -316,6 +316,30 @@ def test_dest_seq_admin_encoding_stable(dest: str, dest_cbor: list[Any]) -> None
     ]
     assert cbor2.loads(ccs.data) == expected_payload
     assert ccs.data == cbor2.dumps(expected_payload)
+
+
+@given(
+    node=st.integers(min_value=0, max_value=2**31 - 1),
+    service=st.integers(min_value=0, max_value=2**31 - 1),
+)
+def test_dest_seq_ipn_admin_encoding_pbt(node: int, service: int) -> None:
+    """Any IPN destination encodes as the [2, [node, service]] form pinned above.
+
+    Node 0 is excluded. utils.parse_eid_string maps any ipn:0.S to dtn:none
+    because its null check ignores the service number, so ipn:0.1 does not keep
+    its IPN form. That is a known open defect, tracked separately from this test.
+    """
+    assume(node != 0)
+    ccs = CompressedCustodySignal()
+    ccs.set_custody_acceptance(
+        CTBundleSequence(dest_seq=f"ipn:{node}.{service}", first_seq_num=5, seq_range=3)
+    )
+    ccs._unstructure()
+    expected_payload = [
+        ccs.record_type,
+        {int(CustodyAcceptanceCode.CT_ACCEPTED): [[[2, [node, service]], 5, 3]]},
+    ]
+    assert cbor2.loads(ccs.data) == expected_payload
 
 
 @given(first=cr_sequence_strategy(), second=cr_sequence_strategy())
