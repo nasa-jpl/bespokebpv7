@@ -117,8 +117,7 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
     msg.s_flag = True
     msg.e_flag = True
     msg.payload = bundle_bytes
-    tcpcl_pkt = msg
-    tcpcl_buf = bytes(tcpcl_pkt)
+    tcpcl_buf = bytes(msg)
 
     # Prepare LTP packet (Client Service ID 1 triggers BPv7 extraction)
     ltp_pkt = LTP()
@@ -135,7 +134,7 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
 
     # Time Serialization
     t_tcpcl_ser = timeit.timeit(
-        lambda: bench_tcpcl_serialize(tcpcl_pkt), number=iterations
+        lambda: bench_tcpcl_serialize(msg), number=iterations
     )
     t_ltp_ser = timeit.timeit(lambda: bench_ltp_serialize(ltp_pkt), number=iterations)
 
