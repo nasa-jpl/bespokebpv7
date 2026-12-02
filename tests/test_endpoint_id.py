@@ -154,6 +154,13 @@ def test_eid_setter_accepts_endpoint_id(node: int, service: int) -> None:
     assert route.source_eid == uri
 
 
+def test_eid_setter_accepts_dtn_none() -> None:
+    """The null DTN EID is accepted by the setter and stored in string form."""
+    route = BundleRoute()
+    route.dest_eid = EndpointID.from_value("dtn:none")
+    assert route.dest_eid == "dtn:none"
+
+
 def test_extension_eid_setter_accepts_endpoint_id() -> None:
     """Extension EID setters accept an EndpointID."""
     ext = PreviousNodeExt()
