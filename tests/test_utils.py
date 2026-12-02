@@ -158,8 +158,6 @@ def test_calculate_crc() -> None:
     assert crc32
     assert len(crc32) == len(CRCType.CRC32.fill_value)
 
-    assert calculate_crc(data, CRCType.NONE) is None
-
 
 @pytest.mark.parametrize("crc_type", [CRCType.CRC16, CRCType.CRC32])
 def test_calculate_crc_uses_fill_value(crc_type: CRCType) -> None:

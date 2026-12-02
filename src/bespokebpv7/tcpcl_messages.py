@@ -14,12 +14,12 @@
  CALIFORNIA INSTITUTE OF TECHNOLOGY
 ------------------------------------
 
-*****************************************************************************
+*******************************************************************************
   Title: TCP Convergence Layer Messages
   Author: Nate Richard
-  Modified: 11/24/2026
+  Modified: 09/22/2026
   Company: JPL
-  Date:   11/24/2026
+  Date:   09/22/2026
 
   File: tcpcl_messages.py
   Description:
@@ -41,7 +41,7 @@ software to foreign countries or providing access to foreign persons.
 
 import contextlib
 import struct
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NoReturn
 
 import dpkt  # type: ignore[import-untyped]
 
@@ -87,9 +87,6 @@ def _scan_sdnv(buf: bytes | bytearray, offset: int) -> tuple[int, int] | None:
                 f"(byte 0x{byte:02x} at offset {i})"
             )
             raise ValueError(msg)
-    if len(buf) - offset >= _MAX_SDNV_LEN:
-        msg = f"SDNV at offset {offset} exceeds the 10-byte maximum"
-        raise ValueError(msg)
     return None
 
 
@@ -119,7 +116,7 @@ def _decode_sdnv_exact(
     return scanned
 
 
-def _raise_v3(cls: str, buf: bytes | bytearray, offset: int, detail: str) -> None:
+def _raise_v3(cls: str, buf: bytes | bytearray, offset: int, detail: str) -> NoReturn:
     byte = buf[offset] if offset < len(buf) else 0
     msg = f"TCPCLv3 {cls} at offset {offset} (byte 0x{byte:02x}): {detail}"
     raise ValueError(msg)
@@ -164,9 +161,6 @@ class TCPCLv3ContactHeader(dpkt.Packet):  # type: ignore[misc]
         self.keepalive_interval: int = 0
         self.local_eid: str = ""
         super().__init__(*args, **kwargs)
-        self.flags: int = 0
-        self.keepalive_interval: int = 0
-        self.local_eid: str = ""
 
     def unpack(self, buf: bytes) -> None:
         """Unpack raw bytes into the contact header.
@@ -180,7 +174,7 @@ class TCPCLv3ContactHeader(dpkt.Packet):  # type: ignore[misc]
             _raise_v3(
                 "ContactHeader",
                 buf,
-                len(buf) - 1 if buf else 0,
+                len(buf),
                 f"buffer too short for contact header "
                 f"({len(buf)} of {self.FIXED_LEN} fixed bytes)",
             )
@@ -290,6 +284,9 @@ class TCPCLv3DataSegment(TCPCLv3Message):
                 or trailing bytes after the segment.
 
         """
+        # Clear any BPv7 from a previous unpack so a non-final segment
+        # cannot serialize the old bundle.
+        self.bpv7 = None
         if len(buf) < 1:
             _raise_v3(
                 "DataSegment",
@@ -335,6 +332,10 @@ class TCPCLv3DataSegment(TCPCLv3Message):
 
     def __bytes__(self) -> bytes:
         """Serialize the data segment back into bytes.
+
+        When ``bpv7`` is set it takes precedence over ``payload``: the
+        serialized body is ``bytes(self.bpv7)``. ``payload`` is used only
+        when ``bpv7`` is ``None``.
 
         Returns:
             byte string of the data segment

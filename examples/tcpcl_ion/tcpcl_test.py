@@ -202,6 +202,10 @@ def _extract_payload_bytes(bundle: BPv7) -> bytes:
     """
     Extract payload bytes from a parsed BPv7 bundle.
 
+    The ``data`` attribute is the canonical accessor (see ``blocks.py``). The
+    fallbacks cover non-canonical block objects, so a bundle the library
+    produces with an unexpected block shape is still read rather than dropped.
+
     Returns:
         Raw payload bytes, or empty bytes if no payload block is present.
 
@@ -240,7 +244,7 @@ def _handle_message(msg: object, expected: ExpectedBundle) -> tuple[bool, int]:
     if (
         rx_src == expected.source_eid
         and rx_dst == expected.dest_eid
-        and (rx_payload == expected.payload or expected.payload in bytes(rx_bundle))
+        and rx_payload == expected.payload
     ):
         print(
             f"Successfully received forwarded bundle from ION: "
@@ -389,12 +393,24 @@ def send_tcpcl_bundle(
     bundle_bytes: bytes,
     local_eid: str = "ipn:3.0",
 ) -> None:
-    """Connect to ION's tcpcli induct, complete TCPCLv3 handshake, and send bundle."""
+    """
+    Connect to ION's tcpcli induct, complete the TCPCLv3 handshake, and send.
+
+    Raises:
+        RuntimeError: If the socket send fails (for example, ION reset the peer).
+
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(5.0)
         s.connect((host, ion_port))
-        s.sendall(build_contact_header(local_eid=local_eid))
-        s.sendall(build_data_segment(bundle_bytes))
+        try:
+            s.sendall(build_contact_header(local_eid=local_eid))
+            s.sendall(build_data_segment(bundle_bytes))
+        except OSError as exc:
+            # A peer reset here means ION closed the session; fail the test
+            # with the cause instead of an unhandled socket error.
+            msg = f"Failed to send TCPCL data to ION: {exc}"
+            raise RuntimeError(msg) from exc
 
         # Best-effort drain of ION's contact header and any ACK_SEGMENT.
         # ACK reception is not required for the test to pass.
@@ -414,7 +430,7 @@ def build_test_bundle(
     payload: bytes = b"Valid Bundle Payload",
 ) -> bytes:
     """
-    Build a valid RFC 9171 BPv7 bundle routable through ION (ipn:2 -> ipn:3).
+    Build a valid RFC 9171 BPv7 bundle for ION (default ipn:3.1 -> ipn:3.2).
 
     Returns:
         Serialized BPv7 bundle bytes.
@@ -514,7 +530,9 @@ def test_malformed_frame(args: argparse.Namespace) -> None:
         s.settimeout(3.0)
         s.connect((host, ion_port))
         try:
-            s.recv(1024)  # consume ION's immediate contact header greeting
+            # Read the complete contact header before sending garbage; a single
+            # recv() can return a partial greeting.
+            _read_peer_eid(s)
         except TimeoutError:
             raise BundleTransferTestError.peer_unresponsive() from None
         s.sendall(b"garbage data that is not tcpcl")

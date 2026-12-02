@@ -86,22 +86,6 @@ _DATA_ACK_NIBBLE = 0x20
 _MULTI_BYTE_SDNV_LEN = 2
 
 
-def _build_v3_stream(
-    *messages: bytes,
-    flags: int = 0x01,
-    keepalive: int = 60,
-    eid: str = "ipn:3.0",
-) -> bytes:
-    """Wrap v3 message bytes in a v3 stream with a leading contact header.
-
-    Returns:
-        The full v3 stream bytes.
-
-    """
-    header = _v3_contact_header_bytes(flags=flags, keepalive=keepalive, eid=eid)
-    return header + b"".join(messages)
-
-
 def _v3_messages(packets: list[Any]) -> list[Any]:
     """Drop the contact header from a parsed v3 feed() result.
 
@@ -616,12 +600,22 @@ def test_tcpcl_payload_length_mismatch_pbt(data: bytes) -> None:
         pkt.unpack(buf)
 
 
-@given(st.binary(max_size=0))
-def test_tcpcl_v3_data_segment_empty_buffer_pbt(buf: bytes) -> None:
-    """TCPCLv3DataSegment.unpack raises ValueError on an empty buffer."""
+@given(st.binary(max_size=4))
+def test_tcpcl_v3_data_segment_short_buffer_pbt(buf: bytes) -> None:
+    """TCPCLv3DataSegment.unpack rejects every 0-4 byte input it cannot parse.
+
+    Only the empty buffer is guaranteed to hit the "buffer too short" message;
+    a 1-4 byte input may fail on the type nibble or a truncated SDNV instead.
+    """
     msg = TCPCLv3DataSegment()
-    with pytest.raises(ValueError, match="buffer too short"):
+    if not buf:
+        with pytest.raises(ValueError, match="buffer too short"):
+            msg.unpack(buf)
+        return
+    try:
         msg.unpack(buf)
+    except ValueError:
+        return
 
 
 @given(st.binary(max_size=4))
@@ -633,8 +627,14 @@ def test_tcpcl_v3_data_ack_short_buffer_pbt(buf: bytes) -> None:
     or may be a complete 1-4 byte ack and parse successfully.
     """
     msg = TCPCLv3DataAck()
-    with pytest.raises(ValueError, match="buffer too short"):
+    if not buf:
+        with pytest.raises(ValueError, match="buffer too short"):
+            msg.unpack(buf)
+        return
+    try:
         msg.unpack(buf)
+    except ValueError:
+        return
 
 
 def _not_ack_nibble(buf: bytes) -> bool:

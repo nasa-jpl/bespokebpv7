@@ -144,6 +144,9 @@ def _ipn_from_string(ssp: str) -> list[Any]:
     return [int(SchemeCode.IPN), [allocator, node, service]]
 
 
+_MIN_IPN_LIST_LEN = 2  # scheme code and SSP
+
+
 def _parse_ipn_list(eid_str: list[Any]) -> list[Any]:
     """Parse a list-form IPN EID, normalizing legacy 2-element SSPs.
 
@@ -156,6 +159,9 @@ def _parse_ipn_list(eid_str: list[Any]) -> list[Any]:
     """
     if not eid_str:
         msg = "EID list is empty."
+        raise ValueError(msg)
+    if len(eid_str) < _MIN_IPN_LIST_LEN:
+        msg = "IPN EID list must contain a scheme and an SSP."
         raise ValueError(msg)
     if not isinstance(eid_str[1], list):
         return copy.deepcopy(eid_str)

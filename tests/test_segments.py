@@ -240,15 +240,15 @@ def test_report_segment_rejects_wrong_type() -> None:
         ReportSegment._structure(ra_seg._unstructure())
 
 
-def test_datasegment_short_payload_raises() -> None:
-    """A payload shorter than the declared client length is rejected."""
-    raw = (
-        bytes([int(LTPSegmentType.DATA_RED)])
-        + encode_sdnv(1)
-        + encode_sdnv(0)
-        + encode_sdnv(200)
-        + b"x" * 10
-    )
+@given(declared=st.integers(min_value=1, max_value=500), data=st.data())
+def test_datasegment_short_payload_raises(declared: int, data: st.DataObject) -> None:
+    """A payload strictly shorter than the declared client length is rejected."""
+    payload = data.draw(st.binary(max_size=declared - 1))
+    seg = DataSegment()
+    seg.segment_type = LTPSegmentType.DATA_RED
+    seg.client_length = declared
+    seg.data = payload
+    raw = seg._unstructure()
     with pytest.raises(ValueError, match="Data Segment payload is"):
         DataSegment._structure(raw)
 

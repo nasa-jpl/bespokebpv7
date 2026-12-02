@@ -67,13 +67,7 @@ from bespokebpv7.tcpcl_enum import (
     TCPCLVersion,
 )
 from bespokebpv7.tcpcl_messages import (
-    TCPCLv3ContactHeader,
-    TCPCLv3DataAck,
     TCPCLv3DataSegment,
-    TCPCLv3Keepalive,
-    TCPCLv3Length,
-    TCPCLv3RefuseBundle,
-    TCPCLv3Shutdown,
     TCPCLv4Keepalive,
     TCPCLv4SessInit,
     TCPCLv4SessTerm,
@@ -271,47 +265,9 @@ def st_eid_text() -> st.SearchStrategy[str]:
         Strategy of EID URI strings (ASCII so byte length == character length)
 
     """
-    return st.from_regex(r"^(ipn|dtn):[a-zA-Z0-9._-]{1,32}$", fullmatch=True)
-
-
-def st_tcpclv3_contact_header() -> st.SearchStrategy[TCPCLv3ContactHeader]:
-    """Generate TCPCLv3 contact headers with valid flag/keepalive ranges.
-
-    Returns:
-        Strategy of TCPCLv3ContactHeader instances
-
-    """
-    return st.builds(
-        TCPCLv3ContactHeader,
-        flags=st.integers(min_value=0, max_value=0xFF),
-        keepalive_interval=st.integers(min_value=0, max_value=0xFFFF),
-        local_eid=st_eid_text(),
-    )
-
-
-def st_tcpclv3_keepalive() -> st.SearchStrategy[TCPCLv3Keepalive]:
-    """Generate TCPCL v3 Keepalive messages.
-
-    Returns:
-        Strategy of TCPCLv3 Keep Alive packets
-
-    """
-    return st.builds(TCPCLv3Keepalive)
-
-
-def st_tcpclv3_shutdown() -> st.SearchStrategy[TCPCLv3Shutdown]:
-    """Generate TCPCL v3 Shutdown messages covering all flag combinations.
-
-    Returns:
-        Strategy of TCPCLv3 Shutdown packets
-
-    """
-    return st.builds(
-        TCPCLv3Shutdown,
-        reason=st.one_of(st.none(), st.integers(min_value=0, max_value=0xFF)),
-        reconnection_delay=st.one_of(
-            st.none(), st.integers(min_value=0, max_value=2**32 - 1)
-        ),
+    return st.one_of(
+        st.from_regex(r"ipn:[0-9]{1,10}\.[0-9]{1,10}", fullmatch=True),
+        st.from_regex(r"dtn:[a-zA-Z0-9._-]{1,32}", fullmatch=True),
     )
 
 
@@ -327,45 +283,6 @@ def st_tcpclv3_data_segment() -> st.SearchStrategy[TCPCLv3DataSegment]:
         s_flag=st.booleans(),
         e_flag=st.booleans(),
         payload=st.binary(max_size=512),
-    )
-
-
-def st_tcpclv3_data_ack() -> st.SearchStrategy[TCPCLv3DataAck]:
-    """Generate TCPCL v3 Ack messages with valid cumulative lengths.
-
-    Returns:
-        Strategy of TCPCLv3 Acks
-
-    """
-    return st.builds(
-        TCPCLv3DataAck,
-        acknowledged_length=st.integers(min_value=0, max_value=2**64 - 1),
-    )
-
-
-def st_tcpclv3_refuse_bundle() -> st.SearchStrategy[TCPCLv3RefuseBundle]:
-    """Generate TCPCL v3 Refuse Bundle messages.
-
-    Returns:
-        Strategy of TCPCLv3 Refuse Bundle messages
-
-    """
-    return st.builds(
-        TCPCLv3RefuseBundle,
-        reason_code=st.integers(min_value=0, max_value=0x0F),
-    )
-
-
-def st_tcpclv3_length() -> st.SearchStrategy[TCPCLv3Length]:
-    """Generate TCPCL v3 Length messages.
-
-    Returns:
-        Strategy of TCPCLv3 Length messages
-
-    """
-    return st.builds(
-        TCPCLv3Length,
-        bundle_length=st.integers(min_value=0, max_value=2**64 - 1),
     )
 
 
