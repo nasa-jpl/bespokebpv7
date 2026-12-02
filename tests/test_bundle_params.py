@@ -252,10 +252,10 @@ def test_status_assertion_structure_rejects_empty_array() -> None:
         StatusAssertion._structure([])
 
 
-def test_is_rfc_endpoint_list_rejects_boolean_scheme() -> None:
+@given(scheme=st.booleans(), ssp=st.integers())
+def test_is_rfc_endpoint_list_rejects_boolean_scheme(scheme: bool, ssp: int) -> None:
     """A boolean scheme is not an RFC endpoint pair, so it stays raw."""
-    assert _is_rfc_endpoint_list([True, 0]) is False
-    assert _is_rfc_endpoint_list([False, 0]) is False
+    assert _is_rfc_endpoint_list([scheme, ssp]) is False
 
 
 def test_endpoint_id_raw_passthrough_str_and_cbor_round_trip() -> None:
