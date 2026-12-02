@@ -133,9 +133,7 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
     t_ltp_unpack = timeit.timeit(lambda: bench_ltp_unpack(ltp_buf), number=iterations)
 
     # Time Serialization
-    t_tcpcl_ser = timeit.timeit(
-        lambda: bench_tcpcl_serialize(msg), number=iterations
-    )
+    t_tcpcl_ser = timeit.timeit(lambda: bench_tcpcl_serialize(msg), number=iterations)
     t_ltp_ser = timeit.timeit(lambda: bench_ltp_serialize(ltp_pkt), number=iterations)
 
     print(f"\nPayload Size: {payload_size} bytes | Iterations: {iterations}")  # ruff: ignore[print]
