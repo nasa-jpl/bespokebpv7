@@ -103,6 +103,7 @@ def test_security_source_default_is_dtn_none_wire() -> None:
 def test_security_source_ipn_wire() -> None:
     """ipn:2.1 serializes to the 2-element FQNN form."""
     bib = BlockIntegrityBlock(block_number=2)
+    # The attrs converter on security_source accepts a string at runtime.
     bib.security_source = "ipn:2.1"  # type: ignore[assignment]
     assert bib.security_source.to_cbor() == [2, [2, 1]]
 
@@ -119,6 +120,7 @@ def test_legacy_security_source_bib_reencodes_identically() -> None:
 
     bib = BlockIntegrityBlock(block_number=2)
     bib.security_targets = [1]
+    # The attrs converter on security_source accepts a legacy list at runtime.
     bib.security_source = [1, "none"]  # type: ignore[assignment]
     bib.add_security_result(b"\x00" * 64)
     bundle.blocks[BlockType.BIB] = bib
