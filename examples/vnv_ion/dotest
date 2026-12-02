@@ -17,7 +17,12 @@ CONFIGFILES=" \
 # Run the mutable ION config out of a scratch copy so the sed -i port
 # substitutions below never dirty the tracked 3.ipn.udp/global.ionrc files.
 WORKDIR=$(mktemp -d)
-trap 'rm -rf "$WORKDIR"' EXIT
+# Set KEEP_WORKDIR=1 to keep the scratch copy (node.stdout and ION logs) after exit.
+if [ -z "$KEEP_WORKDIR" ]; then
+    trap 'rm -rf "$WORKDIR"' EXIT
+else
+    echo "KEEP_WORKDIR set; scratch directory kept at $WORKDIR"
+fi
 cp -r 3.ipn.udp "$WORKDIR/3.ipn.udp"
 cp global.ionrc "$WORKDIR/global.ionrc"
 
