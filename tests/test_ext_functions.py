@@ -366,8 +366,15 @@ def _ext_with_data(ext_cls: type, data_items: list[Any]) -> Any:
     return bundle_converter.structure(wire, ext_cls)
 
 
-@pytest.mark.parametrize(
-    "data_items", [[1, 2, 3], [1], []], ids=["three", "one", "empty"]
+_HOP_COUNT_ARRAY_LEN = 2
+_CTEB_ARRAY_LEN = 3
+_BPQ_ARRAY_LEN = 4
+
+
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _HOP_COUNT_ARRAY_LEN
+    )
 )
 def test_hop_count_wrong_length_data_keeps_defaults(data_items: list[int]) -> None:
     """Hop Count data whose array length is not 2 leaves the hop fields at defaults."""
@@ -378,7 +385,11 @@ def test_hop_count_wrong_length_data_keeps_defaults(data_items: list[int]) -> No
     assert decoded.hop_count == default.hop_count
 
 
-@pytest.mark.parametrize("data_items", [[1, 2], [1, 2, 3, 4]], ids=["two", "four"])
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _CTEB_ARRAY_LEN
+    )
+)
 def test_custody_transfer_wrong_length_data_keeps_defaults(
     data_items: list[int],
 ) -> None:
@@ -390,8 +401,10 @@ def test_custody_transfer_wrong_length_data_keeps_defaults(
     assert decoded.sequence_id == default.sequence_id
 
 
-@pytest.mark.parametrize(
-    "data_items", [[1, 2, 3], [1, 2, 3, 4, 5]], ids=["three", "five"]
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _BPQ_ARRAY_LEN
+    )
 )
 def test_bpq_wrong_length_data_keeps_defaults(data_items: list[int]) -> None:
     """BPQ data whose array length is not 4 leaves the QoS fields at defaults."""
