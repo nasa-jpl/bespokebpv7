@@ -80,6 +80,26 @@ from bespokebpv7.tcpcl_messages import (
     TCPCLv4XferSegment,
 )
 
+# Wire values that the golden-vector assertions compare against. Named here so
+# the assertions read as intent rather than bare literals.
+_SESS_TERM_REASON = 0x04
+_MSG_REJECT_REASON = 0x01
+_REJECTED_SESS_INIT_HEADER = 0x07
+_XFER_REFUSE_REASON = 0x02
+_XFER_REFUSE_TRANSFER_ID = 0xDEADBEEF
+_SESS_INIT_KEEPALIVE = 10
+_SESS_INIT_SEGMENT_MRU = 1024
+_SESS_INIT_TRANSFER_MRU = 65536
+_SESS_INIT_ALT_KEEPALIVE = 30
+_SESS_INIT_ALT_SEGMENT_MRU = 2048
+_SESS_INIT_ALT_TRANSFER_MRU = 131072
+_UNASSIGNED_ITEM_TYPE = 0x00EE
+_EXPECTED_STREAM_MESSAGES = 2
+_OVERRIDE_DATA_LENGTH = 999
+_OVERRIDE_EXT_ITEMS_LENGTH = 123
+_NON_ITEM_OPERAND = 5
+_WIRE_RESERVED_FLAGS = 0x04
+
 
 def _v4_contact_header_bytes(flags: int = 0x00) -> bytes:
     return b"dtn!\x04" + bytes([flags])
@@ -165,7 +185,7 @@ def test_v4_sess_term_wire() -> None:
     parsed = TCPCLv4SessTerm()
     parsed.unpack(expected)
     assert parsed.reply
-    assert parsed.reason == 0x04
+    assert parsed.reason == _SESS_TERM_REASON
 
 
 def test_v4_sess_term_rejects_wrong_length() -> None:
@@ -187,8 +207,8 @@ def test_v4_msg_reject_wire() -> None:
 
     parsed = TCPCLv4MsgReject()
     parsed.unpack(expected)
-    assert parsed.reason == 0x01
-    assert parsed.rejected_message_header == 0x07
+    assert parsed.reason == _MSG_REJECT_REASON
+    assert parsed.rejected_message_header == _REJECTED_SESS_INIT_HEADER
 
 
 def test_v4_msg_reject_rejects_wrong_length() -> None:
@@ -210,8 +230,8 @@ def test_v4_xfer_refuse_wire() -> None:
 
     parsed = TCPCLv4XferRefuse()
     parsed.unpack(expected)
-    assert parsed.reason == 0x02
-    assert parsed.transfer_id == 0xDEADBEEF
+    assert parsed.reason == _XFER_REFUSE_REASON
+    assert parsed.transfer_id == _XFER_REFUSE_TRANSFER_ID
 
 
 def test_v4_xfer_refuse_rejects_wrong_length() -> None:
@@ -382,16 +402,16 @@ def test_v4_sess_init_fields() -> None:
 
     parsed = TCPCLv4SessInit()
     parsed.unpack(body)
-    assert parsed.keepalive_interval == 10
-    assert parsed.segment_mru == 1024
-    assert parsed.transfer_mru == 65536
+    assert parsed.keepalive_interval == _SESS_INIT_KEEPALIVE
+    assert parsed.segment_mru == _SESS_INIT_SEGMENT_MRU
+    assert parsed.transfer_mru == _SESS_INIT_TRANSFER_MRU
     assert parsed.node_id == b"ipn:2.1"
     assert parsed.node_id_str == "ipn:2.1"
     assert parsed.session_extension_items == []
 
 
 def test_v4_sess_init_from_wire_bytes() -> None:
-    """AC.7: unpack a hand-built wire buffer (not a round-trip)."""
+    """Unpack a hand-built wire buffer (not a round-trip)."""
     node_id = b"dtn:none"
     ext_val = b"\x00\x00\x01\x00\x00"  # flags=0, type=0x0001, len=0 (no value)
     body = (
@@ -405,9 +425,9 @@ def test_v4_sess_init_from_wire_bytes() -> None:
     )
     parsed = TCPCLv4SessInit()
     parsed.unpack(body)
-    assert parsed.keepalive_interval == 30
-    assert parsed.segment_mru == 2048
-    assert parsed.transfer_mru == 131072
+    assert parsed.keepalive_interval == _SESS_INIT_ALT_KEEPALIVE
+    assert parsed.segment_mru == _SESS_INIT_ALT_SEGMENT_MRU
+    assert parsed.transfer_mru == _SESS_INIT_ALT_TRANSFER_MRU
     assert parsed.node_id == node_id
     assert len(parsed.session_extension_items) == 1
     assert parsed.session_extension_items[0].item_type == 0x0001
@@ -432,7 +452,7 @@ def test_v4_sess_init_unknown_ext_item_roundtrip() -> None:
     assert len(parsed.session_extension_items) == 1
     out = parsed.session_extension_items[0]
     assert out.flags == 0x01
-    assert out.item_type == 0x00EE
+    assert out.item_type == _UNASSIGNED_ITEM_TYPE
     assert out.item_value == b"\xca\xfe\xba\xbe"
     assert bytes(parsed) == raw
 
@@ -675,7 +695,7 @@ def test_v4_stream_bpv7_reassembly() -> None:
 
     raw = _v4_stream_bytes(b"\x01" + bytes(seg_start), b"\x01" + bytes(seg_end))
     out = _v4_messages(TCPCLStreamParser().feed(raw))
-    assert len(out) == 2
+    assert len(out) == _EXPECTED_STREAM_MESSAGES
     final = out[-1]
     assert isinstance(final, TCPCLv4XferSegment)
     assert final.bpv7 is not None
@@ -739,30 +759,30 @@ def test_v4_legacy_framing_rejected() -> None:
 
 
 def test_v4_vv_data_length_override() -> None:
-    """AC.7: data_length_override yields a malformed XFER_SEGMENT."""
+    """data_length_override yields a malformed XFER_SEGMENT."""
     seg = TCPCLv4XferSegment()
     seg.s_flag = False
     seg.e_flag = True
     seg.transfer_id = 1
     seg.payload = b"\x01\x02\x03"
-    seg.data_length_override = 999  # declare far more than present
+    seg.data_length_override = _OVERRIDE_DATA_LENGTH  # declare far more than present
     raw = bytes(seg)
     # The declared length on the wire is 999, but the buffer only holds 3 data bytes.
-    assert struct.unpack(">Q", raw[9:17])[0] == 999
+    assert struct.unpack(">Q", raw[9:17])[0] == _OVERRIDE_DATA_LENGTH
 
 
 def test_v4_vv_ext_items_length_override() -> None:
-    """AC.7: ext_items_length_override emits a bogus Transfer Extension Items Length."""
+    """ext_items_length_override emits a bogus Transfer Extension Items Length."""
     seg = TCPCLv4XferSegment()
     seg.s_flag = True
     seg.e_flag = False
     seg.transfer_id = 2
     seg.transfer_extension_items = b""
-    seg.ext_items_length_override = 123
+    seg.ext_items_length_override = _OVERRIDE_EXT_ITEMS_LENGTH
     seg.payload = b"x"
     raw = bytes(seg)
     # flags(1) + transfer_id(8) = 9, then ext items length (4 bytes)
-    assert struct.unpack(">I", raw[9:13])[0] == 123
+    assert struct.unpack(">I", raw[9:13])[0] == _OVERRIDE_EXT_ITEMS_LENGTH
 
 
 # ---------------------------------------------------------------------------
@@ -852,7 +872,7 @@ def test_v4_ext_item_length_property() -> None:
     """item_length reports the length of the item value."""
     item = TCPCLv4SessionExtensionItem()
     item.item_value = b"ab"
-    assert item.item_length == 2
+    assert item.item_length == len(item.item_value)
 
 
 def test_v4_ext_item_rejects_short_header() -> None:
@@ -883,7 +903,7 @@ def test_v4_ext_item_equality_and_hash() -> None:
     item.flags = 1
     item.item_type = 2
     item.item_value = b"v"
-    assert (item == 5) is False
+    assert (item == _NON_ITEM_OPERAND) is False
     same = TCPCLv4SessionExtensionItem()
     same.flags, same.item_type, same.item_value = 1, 2, b"v"
     other = TCPCLv4SessionExtensionItem()
@@ -952,81 +972,128 @@ def test_v4_sess_init_rejects_truncated_ext_item_header() -> None:
         TCPCLv4SessInit().unpack(buf)
 
 
-def test_v4_sess_init_rejects_ext_item_overflow() -> None:
+@given(value_len=st.integers(min_value=1, max_value=0xFFFF))
+@settings(max_examples=50)
+def test_v4_sess_init_rejects_ext_item_overflow(value_len: int) -> None:
     """An ext item whose declared value length overruns the list raises."""
-    ext = b"\x00" + struct.pack(">H H", 1, 10)
+    ext = b"\x00" + struct.pack(">HH", 1, value_len)
     buf = _sess_init_bytes(ext=ext)
     with pytest.raises(ValueError, match="declares"):
         TCPCLv4SessInit().unpack(buf)
 
 
-def test_v4_sess_init_serialize_range_checks() -> None:
-    """Out-of-range SESS_INIT fields raise on serialize."""
+@given(keepalive=st.integers(min_value=65536, max_value=2**40))
+@settings(max_examples=50)
+def test_v4_sess_init_rejects_keepalive_out_of_range(keepalive: int) -> None:
+    """A keepalive interval beyond uint16 raises on serialize."""
     base = TCPCLv4SessInit()
-    base.keepalive_interval = 65536
+    base.keepalive_interval = keepalive
     with pytest.raises(ValueError, match="keepalive_interval"):
         bytes(base)
-    base.keepalive_interval = 0
-    base.segment_mru = 2**64
+
+
+@given(segment_mru=st.integers(min_value=2**64, max_value=2**70))
+@settings(max_examples=50)
+def test_v4_sess_init_rejects_segment_mru_out_of_range(segment_mru: int) -> None:
+    """A segment MRU beyond uint64 raises on serialize."""
+    base = TCPCLv4SessInit()
+    base.segment_mru = segment_mru
     with pytest.raises(ValueError, match="segment_mru"):
         bytes(base)
-    base.segment_mru = 0
-    base.transfer_mru = -1
+
+
+@given(transfer_mru=st.integers(min_value=-(2**40), max_value=-1))
+@settings(max_examples=50)
+def test_v4_sess_init_rejects_transfer_mru_out_of_range(transfer_mru: int) -> None:
+    """A negative transfer MRU raises on serialize."""
+    base = TCPCLv4SessInit()
+    base.transfer_mru = transfer_mru
     with pytest.raises(ValueError, match="transfer_mru"):
         bytes(base)
-    base.transfer_mru = 0
-    base.node_id = b"x" * 65536
+
+
+@given(node_id_len=st.integers(min_value=65536, max_value=65600))
+@settings(max_examples=20)
+def test_v4_sess_init_rejects_oversized_node_id(node_id_len: int) -> None:
+    """A node ID longer than the 16-bit length field raises on serialize."""
+    base = TCPCLv4SessInit()
+    base.node_id = b"x" * node_id_len
     with pytest.raises(ValueError, match="Node ID"):
         bytes(base)
 
 
-def test_v4_sess_init_rejects_oversized_ext_items(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@given(value=st.binary(min_size=1, max_size=64))
+@settings(max_examples=50)
+def test_v4_sess_init_rejects_oversized_ext_items(value: bytes) -> None:
     """Ext Items exceeding the 32-bit length field raise on serialize."""
-    monkeypatch.setattr(messages_mod, "MAX_UINT32", 4)
     item = TCPCLv4SessionExtensionItem()
     item.flags = 0
     item.item_type = 1
-    item.item_value = b"xx"
+    item.item_value = value
     msg = TCPCLv4SessInit()
     msg.session_extension_items = [item]
-    with pytest.raises(ValueError, match="Session Extension Items field"):
-        bytes(msg)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(messages_mod, "MAX_UINT32", 4)
+        with pytest.raises(ValueError, match="Session Extension Items field"):
+            bytes(msg)
 
 
-def test_v4_sess_term_serialize_range_checks() -> None:
-    """Out-of-range SESS_TERM flags or reason raise on serialize."""
+@given(flags=st.integers(min_value=256, max_value=2**16))
+@settings(max_examples=50)
+def test_v4_sess_term_rejects_flags_out_of_range(flags: int) -> None:
+    """SESS_TERM flags beyond one octet raise on serialize."""
     msg = TCPCLv4SessTerm()
-    msg.flags = 256
+    msg.flags = flags
     with pytest.raises(ValueError, match="flags"):
         bytes(msg)
-    msg.flags = 0
-    msg.reason = 256
+
+
+@given(reason=st.integers(min_value=256, max_value=2**16))
+@settings(max_examples=50)
+def test_v4_sess_term_rejects_reason_out_of_range(reason: int) -> None:
+    """SESS_TERM reason beyond one octet raises on serialize."""
+    msg = TCPCLv4SessTerm()
+    msg.reason = reason
     with pytest.raises(ValueError, match="reason"):
         bytes(msg)
 
 
-def test_v4_msg_reject_serialize_range_checks() -> None:
-    """Out-of-range MSG_REJECT fields raise on serialize."""
+@given(reason=st.integers(min_value=256, max_value=2**16))
+@settings(max_examples=50)
+def test_v4_msg_reject_rejects_reason_out_of_range(reason: int) -> None:
+    """MSG_REJECT reason beyond one octet raises on serialize."""
     msg = TCPCLv4MsgReject()
-    msg.reason = 256
+    msg.reason = reason
     with pytest.raises(ValueError, match="reason"):
         bytes(msg)
-    msg.reason = 0
-    msg.rejected_message_header = 256
+
+
+@given(header=st.integers(min_value=256, max_value=2**16))
+@settings(max_examples=50)
+def test_v4_msg_reject_rejects_header_out_of_range(header: int) -> None:
+    """MSG_REJECT rejected message header beyond one octet raises on serialize."""
+    msg = TCPCLv4MsgReject()
+    msg.rejected_message_header = header
     with pytest.raises(ValueError, match="rejected_message_header"):
         bytes(msg)
 
 
-def test_v4_xfer_refuse_serialize_range_checks() -> None:
-    """Out-of-range XFER_REFUSE fields raise on serialize."""
+@given(reason=st.integers(min_value=256, max_value=2**16))
+@settings(max_examples=50)
+def test_v4_xfer_refuse_rejects_reason_out_of_range(reason: int) -> None:
+    """XFER_REFUSE reason beyond one octet raises on serialize."""
     msg = TCPCLv4XferRefuse()
-    msg.reason = 256
+    msg.reason = reason
     with pytest.raises(ValueError, match="reason"):
         bytes(msg)
-    msg.reason = 0
-    msg.transfer_id = 2**64
+
+
+@given(transfer_id=st.integers(min_value=2**64, max_value=2**70))
+@settings(max_examples=50)
+def test_v4_xfer_refuse_rejects_transfer_id_out_of_range(transfer_id: int) -> None:
+    """XFER_REFUSE transfer ID beyond uint64 raises on serialize."""
+    msg = TCPCLv4XferRefuse()
+    msg.transfer_id = transfer_id
     with pytest.raises(ValueError, match="transfer_id"):
         bytes(msg)
 
@@ -1176,6 +1243,21 @@ def test_v4_stream_rejects_oversize_segment_length(
         parser.feed(_v4_contact_header_bytes())
         with pytest.raises(ValueError, match="exceeds MAX_TRANSFER_BUFFER_SIZE 10"):
             parser.feed(header)
+        # A fresh parser under the same cap still accepts a small valid transfer.
+        valid = (
+            b"\x01\x02"
+            + struct.pack(">Q", 1)
+            + struct.pack(">I", 0)
+            + struct.pack(">Q", 2)
+            + b"ok"
+            + b"\x01\x01"
+            + struct.pack(">Q", 1)
+            + struct.pack(">Q", 0)
+        )
+        fresh = TCPCLStreamParser()
+        fresh.feed(_v4_contact_header_bytes())
+        out = _v4_messages(fresh.feed(valid))
+        assert isinstance(out[-1], TCPCLv4XferSegment)
 
 
 @given(version=st.integers(min_value=5, max_value=0xFF))
@@ -1236,5 +1318,5 @@ def test_v4_xfer_ack_wire_preserves_received_flags() -> None:
     wire = b"\x07" + struct.pack(">Q", 3) + struct.pack(">Q", 10)
     ack = TCPCLv4XferAck()
     ack.unpack(wire)
-    assert ack.reserved_flags == 0x04
+    assert ack.reserved_flags == _WIRE_RESERVED_FLAGS
     assert bytes(ack) == wire
