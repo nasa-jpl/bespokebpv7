@@ -45,6 +45,7 @@ import hmac
 import cbor2
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 from strategies import (
     st_aad_scope_flags,
     st_auth_tag,
@@ -194,11 +195,7 @@ def test_bib_additional_flags(initial_flags: int) -> None:
     assert IntegrityScopeFlags(0) <= bib.integrity_scope_flags <= IntegrityScopeFlags(7)
 
 
-@pytest.mark.parametrize(
-    "inner_items",
-    [[], [1], [1, 1, 1]],
-    ids=["empty", "one-item", "three-items"],
-)
+@given(inner_items=st.lists(st.integers(min_value=0, max_value=9), max_size=3))
 def test_bib_decode_raises_value_error_on_truncated_security_data(
     inner_items: list[int],
 ) -> None:
