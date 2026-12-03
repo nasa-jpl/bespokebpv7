@@ -676,7 +676,8 @@ def test_v4_xfer_segment_rfc9174_wire_format() -> None:
     """A hand-built RFC 9174 Figure 22 buffer unpacks into expected fields.
 
     Direct regression test for the non-compliant 5-byte header previously
-    used by TCPCLv4XferSegment (issue #61): flags=0x03 (S=1,E=1), 8-byte
+    used by TCPCLv4XferSegment (see the issue at
+    https://github.com/nasa-jpl/bespokebpv7/issues/61): flags=0x03 (S=1,E=1), 8-byte
     Transfer ID, 4-byte ext-items-length=0, 8-byte data length, data.
     """
     transfer_id = 0x0123456789ABCDEF
@@ -964,7 +965,7 @@ def test_stream_parser_leading_garbage_raises() -> None:
 
 
 # ==========================================
-# Multi-segment BPv7 reassembly (#37)
+# Multi-segment BPv7 reassembly
 # ==========================================
 
 

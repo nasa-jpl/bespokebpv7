@@ -89,7 +89,7 @@ TCPCL_HEADER_SIZE = 10
 TCPCL_STREAM_SEARCH_MIN = 3
 TCPCL_STREAM_HEADER_SIZE = 9
 
-# Conservative cap on an in-progress multi-segment transfer buffer
+# Conservative cap on an in-progress multi-segment transfer buffer.
 MAX_TRANSFER_BUFFER_SIZE = 64 * 1024 * 1024
 # Hard cap on the contact-header buffer for v3 streams. A peer advertising a
 # larger SDNV EID length than this is treated as malformed.

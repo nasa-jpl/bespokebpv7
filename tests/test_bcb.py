@@ -141,7 +141,7 @@ def test_bcb_aad_scope_flags(initial_flags: int) -> None:
 
     bcb.aad_scope_flags = AADScopeFlags(initial_flags)
 
-    # AC4.1: Getter returns True when flag set
+    # Each getter returns True when its flag is set.
     assert bcb.include_primary_block == bool(
         initial_flags & AADScopeFlags.INCLUDE_PRIMARY_BLOCK
     )
@@ -274,8 +274,7 @@ def test_bcb_roundtrip_without_parameters(
 ) -> None:
     """Verify BCB roundtrip when parm_present varies.
 
-    Verifies: bcb-support.AC5.5 (conditional parameter handling)
-    Verifies: hypothesis-bcb-bib.AC2.4, AC2.6, AC5.9
+    Covers conditional parameter handling in the BCB encode and decode path.
     """
     bcb = BlockConfidentialityBlock()
     bcb.security_targets = security_targets

@@ -221,7 +221,7 @@ def test_bundle_status_report_roundtrip(
 ) -> None:
     """Test serialization and deserialization of BundleStatusReport.
 
-    Verifies:
+    The test checks:
     1. Correct handling of the fragmentation field (present vs None).
     2. Correct length of the status report list (6 elements with frag, 4 without).
     3. Data integrity after roundtrip.

@@ -269,7 +269,6 @@ class TCPCLv3DataSegment(TCPCLv3Message):
         super-init, so decoded or passed values replace them.
 
         """
-        super().__init__(*args, **kwargs)
         self.s_flag = False
         self.e_flag = False
         self.payload = b""
@@ -363,7 +362,6 @@ class TCPCLv3DataAck(TCPCLv3Message):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize a TCPCL v3 Ack message."""
-        super().__init__(*args, **kwargs)
         self.acknowledged_length = 0
         super().__init__(*args, **kwargs)
 
@@ -480,8 +478,8 @@ class TCPCLv3Keepalive(TCPCLv3Message):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize a TCPCL v3 Keepalive message."""
-        super().__init__(*args, **kwargs)
         self.payload = b""
+        super().__init__(*args, **kwargs)
 
     def unpack(self, buf: bytes) -> None:
         """Unpack raw bytes into the keepalive message.
@@ -630,7 +628,6 @@ class TCPCLv3Length(TCPCLv3Message):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize a TCPCL v3 Length message."""
-        super().__init__(*args, **kwargs)
         self.bundle_length = 0
         super().__init__(*args, **kwargs)
 

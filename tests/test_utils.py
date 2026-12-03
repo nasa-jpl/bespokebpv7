@@ -83,7 +83,7 @@ def test_parse_eid_defaults() -> None:
 
 
 def test_parse_ipn_eid() -> None:
-    """Verify parsing of the updated IPN scheme."""
+    """Verify parsing of the IPN scheme."""
     # Standard default allocator
     assert parse_eid_string("ipn:1.2") == [int(SchemeCode.IPN), [0, 1, 2]]
 
@@ -109,7 +109,7 @@ def test_parse_ipn_eid() -> None:
 
 
 def test_format_ipn_eid() -> None:
-    """Verify formatting of the updated IPN scheme."""
+    """Verify formatting of the IPN scheme."""
     # Standard default allocator
     assert format_eid([int(SchemeCode.IPN), [0, 1, 2]]) == "ipn:1.2"
 
@@ -220,33 +220,43 @@ def test_parse_ipn_null_uri() -> None:
     assert parse_eid_string([int(SchemeCode.IPN), [0, 1]]) == [int(SchemeCode.DTN), 0]
 
 
-@pytest.mark.parametrize(
-    ("bad_eid", "message"),
-    [
-        ("ipn:0.4294967296.1", "fit in 32 bits"),
-        ("ipn:4294967296.1.1", "fit in 32 bits"),
-        ([2, [0, 4294967296, 1]], "fit in 32 bits"),
-        ([2, [4294967296, 0, 1]], "fit in 32 bits"),
-        ([], "EID list is empty"),
-    ],
-    ids=[
-        "node-too-large",
-        "allocator-too-large",
-        "node-too-large-list",
-        "allocator-too-large-list",
-        "empty-list",
-    ],
+def test_parse_eid_string_rejects_empty_list() -> None:
+    """An empty EID list is rejected; this boundary case is kept as an example."""
+    with pytest.raises(ValueError, match="EID list is empty"):
+        parse_eid_string([])
+
+
+@given(
+    too_large=st.integers(min_value=2**32, max_value=2**40),
+    other=st.integers(min_value=0, max_value=2**32 - 1),
+    service=st.integers(min_value=1, max_value=2**32 - 1),
+    position=st.integers(min_value=0, max_value=1),
 )
-def test_parse_eid_string_rejects_invalid_input(bad_eid: object, message: str) -> None:
-    """In-domain but invalid EID values raise ValueError."""
-    with pytest.raises(ValueError, match=message):
-        parse_eid_string(bad_eid)  # type: ignore[arg-type]
+def test_parse_eid_string_rejects_out_of_range_allocator_or_node(
+    too_large: int, other: int, service: int, position: int
+) -> None:
+    """An allocator or node at or above 2**32 is rejected in string and list forms."""
+    # position 0 places the oversized value in the allocator slot,
+    # position 1 in the node slot of the 3-part ipn form.
+    parts = [other, other, service]
+    parts[position] = too_large
+    allocator, node, svc = parts
+
+    with pytest.raises(ValueError, match="fit in 32 bits"):
+        parse_eid_string(f"ipn:{allocator}.{node}.{svc}")
+    with pytest.raises(ValueError, match="fit in 32 bits"):
+        parse_eid_string([int(SchemeCode.IPN), [allocator, node, svc]])
 
 
-@pytest.mark.parametrize(
-    "bad_eid",
-    [5, None],
-    ids=["int", "none"],
+@given(
+    bad_eid=st.one_of(
+        st.integers(),
+        st.none(),
+        st.floats(allow_nan=False),
+        st.binary(),
+        st.tuples(st.integers()),
+        st.dictionaries(st.text(), st.integers(), max_size=2),
+    )
 )
 def test_parse_eid_string_rejects_non_string_non_list(bad_eid: object) -> None:
     """Non-string, non-list input raises TypeError."""

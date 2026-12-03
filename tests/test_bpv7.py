@@ -78,7 +78,7 @@ def test_bpv7_structure() -> None:
 
 
 def test_bpv7_add_blocks() -> None:
-    """Verify adding blocks works correctly."""
+    """Added payload and canonical blocks are retrievable by block type."""
     age = 500
     bundle = BPv7()
     bundle.add_payload_block(b"payload")
@@ -95,7 +95,7 @@ def test_bpv7_add_blocks() -> None:
     assert isinstance(a_blk, BundleAgeExt)
     assert a_blk.age == age
 
-    # Verify returns None on non-existing block
+    # A block type that was never added returns None.
     no_blk = bundle.get_block_by_type(BlockType.BCB)
     assert no_blk is None
 
@@ -204,7 +204,7 @@ def test_bpv7_unpack_preserves_duplicate_block_type(
 
 
 def test_bpv7_unpack_crc_check() -> None:
-    """Test that unpacking checks CRC and captures the specific mismatch warning."""
+    """Unpacking a primary block with a bad CRC emits a CRC mismatch warning."""
     b1 = BPv7()
     b1.primary_block.crc_type = CRCType.CRC16
     b1.primary_block.update_crc()
@@ -316,15 +316,12 @@ def test_fragmentation_settings() -> None:
 
 def test_bpv7_debug_mode(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify that debug mode prints output during parsing."""
-    # Create a simple bundle
     b_src = BPv7()
     b_src.add_payload_block(b"test_debug")
     raw_data = bytes(b_src)
 
-    # Unpack with debug=True
     BPv7(raw_data, debug=True)
 
-    # Check stdout for debug messages
     captured = capsys.readouterr()
     assert "received:  9f" in captured.out
     assert "processed: 9f" in captured.out
