@@ -56,7 +56,7 @@ else:
 class LTPSegment:
     """Base class for all LTP Segments handling common header logic."""
 
-    version: int = field(default=0)  # Added the 4-bit version field
+    version: int = field(default=0)  # 4-bit version field
     session_originator: int = field(default=0)
     session_number: int = field(default=0)
     segment_type: LTPSegmentType = field(default=LTPSegmentType.DATA_RED)
@@ -274,7 +274,7 @@ class ReportAckSegment(LTPSegment):
             Segment as class.
 
         Raises:
-             ValueError: segement type is not Report ACK.
+             ValueError: segment type is not Report ACK.
 
         """
         block = super()._structure(data)
@@ -373,7 +373,7 @@ class DataSegment(LTPSegment):
         """Serialize the Data segment.
 
         Returns:
-            Class a byte string
+            Segment as a byte string.
 
         """
         buf = bytearray(super()._unstructure())

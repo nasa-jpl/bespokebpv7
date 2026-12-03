@@ -451,7 +451,9 @@ def _endpoint_id(value: EndpointID | str | list[Any]) -> EndpointID:
 
 @define
 class CTBundleSequence:
-    """Bundle sequence definition for Compressed Custody Signal adminstrative record."""
+    """Bundle sequence definition for Compressed Custody Signal
+    administrative record.
+    """
 
     dest_seq: EndpointID = field(
         factory=lambda: EndpointID.from_value("dtn:none"),

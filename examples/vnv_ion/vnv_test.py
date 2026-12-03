@@ -52,8 +52,6 @@ from bespokebpv7 import BlockType, BPv7, CRCType
 received_responses: list[bytes] = []
 
 
-# V&V Test Scenario: Requires the ION node configured for echo behavior, as set
-# up by `dotest` with `ipn.ipnrc` and `ipn.bprc` in examples/vnv_ion/3.ipn.udp/.
 def udp_receiver(
     stop: threading.Event,
     rport: int = 2113,
@@ -110,7 +108,7 @@ def create_bundle(
     pldnum: int = 1,
     src_eid: str = "ipn:2.1",
 ) -> bytes:
-    """Create a BPv7 bundle with specificed parameters.
+    """Create a BPv7 bundle with specified parameters.
 
     Returns:
         Populated bundle
@@ -149,7 +147,7 @@ def generate_malformed_bytes(
     """Generate a bundle with bad extension block data.
 
     Args:
-        target_block_type: Blocktype to malicously modify
+        target_block_type: Blocktype to maliciously modify
         injection_bytes: The bad bytes to add to the target's valid CBOR.
 
     Returns:

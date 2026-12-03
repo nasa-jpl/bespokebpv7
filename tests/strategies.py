@@ -389,7 +389,7 @@ def st_bpv7_bundle() -> st.SearchStrategy[bytes]:
     block from st_data, and optionally adds a BundleAge canonical block.
 
     Returns:
-        BPv7 Bundles as bye strings
+        BPv7 Bundles as byte strings
 
     """
     return st.builds(

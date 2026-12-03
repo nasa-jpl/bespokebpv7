@@ -88,7 +88,7 @@ class BundleAgeExt(CanonicalBlock):
         """Unstructure BundleAgeExt to CBOR list.
 
         Returns:
-            COnverted class as list
+            Converted class as list
 
         """
         self.data = bundle_converter.dumps(self.age)
@@ -322,13 +322,13 @@ class CompressedReportingExt(CanonicalBlock):
         self._report_to_eid = eid_list_from_value(value)
 
     def set_status_flag(self, status_flag: CREBFlags) -> None:
-        """Set an individual security context flag."""
+        """Set an individual status report flag."""
         if not self.status_report_flags:
             self.status_report_flags = CREBFlags(0)
         self.status_report_flags |= int(status_flag)
 
     def clear_status_flag(self, status_flag: CREBFlags) -> None:
-        """Clear an individual security context flag."""
+        """Clear an individual status report flag."""
         if not self.status_report_flags:
             self.status_report_flags = CREBFlags(0)
         self.status_report_flags &= ~int(status_flag)
