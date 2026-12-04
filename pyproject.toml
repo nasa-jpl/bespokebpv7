@@ -56,6 +56,7 @@ ignore = ["RUF201", "ANN002", "ANN003", "ANN401", "D203", "D205", "D211", "D212"
 "main.py" = ["T201", "ERA001"]
 "examples/*" = ["INP001", "T201", "FBT001", "FBT002", "S404", "S603"]
 "tests/*" = ["INP001", "SLF001", "FBT001"]
+
 "release_scripts/*" = ["INP001"]
 
 [tool.ruff.format]

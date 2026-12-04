@@ -1,4 +1,4 @@
-# TCPCL Messages
+# TCP Convergence Layer (TCPCLv3/TCPCLv4) Messages
 
 This page documents the message classes in `bespokebpv7.tcpcl_messages`,
 the layer beneath `bespokebpv7.tcpcl`. It covers both version 3 (RFC 7242)
@@ -20,7 +20,12 @@ Class hierarchy:
     - `TCPCLv4SessTerm`
     - `TCPCLv4XferSegment`
     - `TCPCLv4XferAck`
+    - `TCPCLv4XferRefuse`
+    - `TCPCLv4MsgReject`
+- `TCPCLv4SessionExtensionItem` / `TCPCLv4TransferExtensionItem` (standalone
+  TLV packets, not `TCPCLMessage`)
 - `TCPCLv3ContactHeader` (standalone, not a `TCPCLMessage`)
+- `TCPCLv4ContactHeader` (standalone, not a `TCPCLMessage`)
 
 ---
 
@@ -28,7 +33,7 @@ Class hierarchy:
 
 ### `TCPCLMessage`
 
-Base class for all TCPCL messages. Inherits from `dpkt.Packet`.
+Base class for all TCPCLv3/TCPCLv4 messages. Inherits from `dpkt.Packet`.
 
 **Methods:**
 
@@ -36,25 +41,25 @@ Base class for all TCPCL messages. Inherits from `dpkt.Packet`.
 
 ### `TCPCLv3Message`
 
-Base class for TCPCL version 3 messages.
+Base class for TCPCLv3 messages.
 
 - **Attributes:**
   - `version`: Set to `TCPCLVersion.V3`.
 
 ### `TCPCLv4Message`
 
-Base class for TCPCL version 4 messages.
+Base class for TCPCLv4 messages.
 
 - **Attributes:**
   - `version`: Set to `TCPCLVersion.V4`.
 
 ---
 
-## TCPCL v3 Contact Header
+## TCPCLv3 Contact Header
 
 ### `TCPCLv3ContactHeader`
 
-TCPCL v3 contact header (RFC 7242, Section 4.1, Figure 3). Both peers send
+TCPCLv3 contact header (RFC 7242, Section 4.1, Figure 3). Both peers send
 one at the start of a v3 session. Wire format:
 
 ```text
@@ -79,17 +84,17 @@ senders should transmit it as zero.
 
 ---
 
-## TCPCL v3 Concrete Messages
+## TCPCLv3 Concrete Messages
 
 All v3 messages carry a one-byte header whose high nibble is the message
 type and whose low nibble carries per-message flags. There is no
 per-message magic and no length prefix; total message length is derived
 from the body (SDNV length fields). Serializing a v3 message is done
-directly with `bytes(msg)` — v3 messages are never wrapped in `TCPCL`.
+directly with `bytes(msg)` — v3 messages are never wrapped in an envelope packet.
 
 ### `TCPCLv3DataSegment`
 
-TCPCL v3 Data Segment message (RFC 7242, Section 5.2). Handles the Start
+TCPCLv3 Data Segment message (RFC 7242, Section 5.2). Handles the Start
 (S) and End (E) flags and encapsulates BPv7 bundles.
 
 Wire format: `0x10 | (S << 1) | E` followed by an SDNV data length and the
@@ -107,7 +112,7 @@ data bytes. Single-segment bundles use `0x13`.
 
 ### `TCPCLv3DataAck`
 
-TCPCL v3 Ack Segment message (RFC 7242, Section 5.3).
+TCPCLv3 Ack Segment message (RFC 7242, Section 5.3).
 
 Wire format: `0x20` followed by the SDNV-encoded cumulative number of bytes
 acknowledged. The cumulative length is expected to fall on a segment
@@ -119,7 +124,7 @@ the field, as the v4 codec does.
 
 ### `TCPCLv3RefuseBundle`
 
-TCPCL v3 Refuse Bundle message (RFC 7242, Section 5.4).
+TCPCLv3 Refuse Bundle message (RFC 7242, Section 5.4).
 
 Wire format: `0x30 | reason_code`, where the reason code occupies the low
 nibble. Codes: `0x0` unknown, `0x1` complete, `0x2` resources exhausted,
@@ -130,13 +135,13 @@ nibble. Codes: `0x0` unknown, `0x1` complete, `0x2` resources exhausted,
 
 ### `TCPCLv3Keepalive`
 
-TCPCL v3 Keepalive message (RFC 7242, Section 5.6).
+TCPCLv3 Keepalive message (RFC 7242, Section 5.6).
 
 Wire format: single byte `0x40`.
 
 ### `TCPCLv3Shutdown`
 
-TCPCL v3 Shutdown message (RFC 7242, Section 6.1).
+TCPCLv3 Shutdown message (RFC 7242, Section 6.1).
 
 Wire format: `0x50 | (R << 1) | D`, where an optional 1-byte reason code
 follows when R (`0x02`) is set, and an optional SDNV reconnection delay
@@ -154,7 +159,7 @@ timeout. Other values are unassigned and ignored on receipt.
 
 ### `TCPCLv3Length`
 
-TCPCL v3 Length message (RFC 7242, Section 5.5).
+TCPCLv3 Length message (RFC 7242, Section 5.5).
 
 Wire format: `0x60` followed by the SDNV-encoded total bundle length. Only
 legal when the `LENGTH_REQUEST` flag was negotiated in the contact header,
@@ -166,38 +171,111 @@ and only immediately before the first segment of a bundle (an `S=1`
 
 ---
 
-## TCPCL v4 Concrete Messages
+## TCPCLv4 Concrete Messages
+
+All v4 messages carry a one-octet message type; there is no per-message
+magic and no length prefix. Total message length is derived from the type
+and the type-specific body. Serializing a v4 message is done directly with
+`bytes(msg)`; a v4 stream is parsed by `TCPCLStreamParser`.
+
+### `TCPCLv4ContactHeader`
+
+TCPCLv4 contact header (RFC 9174, Section 4.2, Figure 16). Wire format:
+
+```text
+"dtn!" | 0x04 | flags(1)
+```
+
+This is a standalone `dpkt.Packet` subclass, **not** a `TCPCLMessage`.
+`TCPCLStreamParser` yields it once, as the first element of `feed()`'s
+return list, before any v4 message instances.
+
+- **Constants:** `MAGIC` (`b"dtn!"`), `VERSION` (`0x04`), `FIXED_LEN` (`6`).
+- **Attributes:**
+  - `flags` (`int`): Contact-header flags (see `TCPCLv4ContactFlags`).
+    Bit `0x01` = CAN_TLS; other bits are reserved and are ignored on receipt.
 
 ### `TCPCLv4SessInit`
 
-TCPCL v4 Session Initialization message.
+TCPCLv4 Session Initialization message (RFC 9174, Section 4.6,
+Figure 19). Wire format:
+
+```text
+Keepalive Interval U16 | Segment MRU U64 | Transfer MRU U64 |
+Node ID Length U16 | Node ID Data |
+Session Extension Items Length U32 | Session Extension Items
+```
 
 - **Attributes:**
-  - `payload` (`bytes`): The raw payload of the session initialization message.
+  - `keepalive_interval` (`int`): Keepalive interval in seconds.
+  - `segment_mru` (`int`): Maximum segment size the sender can receive.
+  - `transfer_mru` (`int`): Maximum transfer size the sender can receive.
+  - `node_id` (`bytes`): Raw Node ID bytes.
+  - `node_id_str` (`str`): Best-effort UTF-8 decode of `node_id` for display;
+    never validated.
+  - `session_extension_items` (`list[TCPCLv4SessionExtensionItem]`): Parsed
+    session extension items; unknown item types round-trip byte-exact.
 
 ### `TCPCLv4Keepalive`
 
-TCPCL v4 Keepalive message.
-
-- **Attributes:**
-  - `payload` (`bytes`): The raw payload of the keepalive message.
+TCPCLv4 Keepalive message (RFC 9174, Section 5.1.1). One-octet type only,
+zero body; `unpack()` raises on any trailing bytes.
 
 ### `TCPCLv4SessTerm`
 
-TCPCL v4 Session Termination message.
+TCPCLv4 Session Termination message (RFC 9174, Section 6.1, Figure 27).
+Wire format: Message Flags U8 (`0x01` REPLY) + Reason Code U8
+(`0x00` Unknown, `0x01` Idle timeout, `0x02` Version mismatch, `0x03` Busy,
+`0x04` Contact Failure, `0x05` Resource Exhaustion).
 
 - **Attributes:**
-  - `payload` (`bytes`): The raw payload of the session termination message.
+  - `flags` (`int`): Message flags (see `TCPCLv4SessTermFlags`).
+  - `reason` (`int`): Reason code (see `TCPCLv4SessTermReason`).
+
+### `TCPCLv4MsgReject`
+
+TCPCLv4 Message Reject message (RFC 9174, Section 5.1.2, Figure 21).
+Wire format: Reason Code U8 + Rejected Message Header (1 octet).
+
+- **Attributes:**
+  - `reason` (`int`): Reason code (see `TCPCLv4MsgRejectReason`).
+  - `rejected_message_header` (`int`): The one-octet message type that was
+    rejected.
+
+### `TCPCLv4XferRefuse`
+
+TCPCLv4 Transfer Refuse message (RFC 9174, Section 5.2.4, Figure 24).
+Wire format: Reason Code U8 + Transfer ID U64.
+
+- **Attributes:**
+  - `reason` (`int`): Reason code (see `TCPCLv4XferRefuseReason`).
+  - `transfer_id` (`int`): The 8-byte Transfer ID being refused.
+
+### `TCPCLv4SessionExtensionItem` / `TCPCLv4TransferExtensionItem`
+
+Extension-item TLVs (RFC 9174, Figures 20 and 25). Wire format: Item Flags
+U8 (`CRITICAL=0x01`) + Item Type U16 + Item Length U16 + Item Value.
+Unknown item types round-trip byte-exact; `CRITICAL` is exposed as a
+predicate and is not acted on by the codec.
+
+- **Attributes:**
+  - `flags` (`int`): Item flags (`CRITICAL=0x01`).
+  - `item_type` (`int`): Item type code point.
+  - `item_value` (`bytes`): Item value bytes.
+  - `critical` (`bool`): True when the CRITICAL flag is set.
 
 ### `TCPCLv4XferSegment`
 
-TCPCL v4 Transfer Segment message (RFC 9174 Sec 5.2.2). Handles the Start (S)
+TCPCLv4 Transfer Segment message (RFC 9174 Sec 5.2.2). Handles the Start (S)
 and End (E) flags and encapsulates BPv7 bundles.
 
 - **Attributes:**
   - `s_flag` (`bool`): Start flag (wire bit `0x02`).
   - `e_flag` (`bool`): End flag (wire bit `0x01`).
   - `transfer_id` (`int`): The 8-byte Transfer ID of the segment.
+  - `reserved_flags` (`int`): Message Flags bits outside START/END (`0xFC`),
+    kept verbatim from the wire. A transfer acknowledgment copies them so
+    the ack echoes undecodable bits (RFC 9174 Sec 5.2.3).
   - `transfer_extension_items` (`bytes`): Opaque Transfer Extension Items
     blob. Only present/serialized when `s_flag` is True; `b""` otherwise.
   - `payload` (`bytes`): The raw data contents.
@@ -214,10 +292,13 @@ and End (E) flags and encapsulates BPv7 bundles.
 
 ### `TCPCLv4XferAck`
 
-TCPCL v4 Transfer Acknowledgment message (RFC 9174 Sec 5.2.3).
+TCPCLv4 Transfer Acknowledgment message (RFC 9174 Sec 5.2.3).
 
 - **Attributes:**
   - `s_flag` (`bool`): Start flag (wire bit `0x02`).
   - `e_flag` (`bool`): End flag (wire bit `0x01`).
+  - `reserved_flags` (`int`): Message Flags bits outside START/END (`0xFC`).
+    Set these from the acknowledged segment's `reserved_flags` so the ack
+    echoes them (RFC 9174 Sec 5.2.3); they are emitted on serialization.
   - `transfer_id` (`int`): The 8-byte Transfer ID being acknowledged.
   - `acknowledged_length` (`int`): The 8-byte count of bytes acknowledged.

@@ -1,16 +1,19 @@
-# TCP Convergence Layer (TCPCL)
+# TCP Convergence Layer (TCPCLv3/TCPCLv4)
 
-This document describes the TCPCL implementation in `bespokebpv7`, covering
+This document describes the TCPCLv3/TCPCLv4 implementation in `bespokebpv7`, covering
 the wire protocol framing, version/type dispatch, and BPv7 bundle extraction
 invariants.
 
-bespokebpv7 implements two TCPCL versions with deliberately different framing:
+bespokebpv7 implements two TCP Convergence Layer versions with deliberately
+different framing:
 
 - **TCPCLv3** (RFC 7242): a `dtn!` + version-3 contact header opens the
   stream, then messages carry a one-byte header (high nibble = message type,
   low nibble = flags) with no per-message magic and no length prefix.
-- **TCPCLv4** (RFC 9174): every packet — including the session-setup handshake —
-  uses a fixed `dtn!` magic, a 4-byte big-endian length, and a 1-byte type.
+- **TCPCLv4** (RFC 9174): the stream opens with a 6-byte contact header
+  (`dtn!` + `0x04` + flags), then each message carries a one-octet message
+  type with no magic and no length prefix; message lengths are computed from
+  the type-specific body.
 
 ## TCPCLv3 Framing (RFC 7242)
 
@@ -100,10 +103,12 @@ events = parser.feed(stream)
 # events == [TCPCLv3ContactHeader(...), TCPCLv3Keepalive()]
 ```
 
-`TCPCLStreamParser.feed()` returns `list[TCPCL | TCPCLMessage |
-TCPCLv3ContactHeader]`:
+`TCPCLStreamParser.feed()` returns `list[TCPCLv4 | TCPCLv4ContactHeader |
+TCPCLMessage | TCPCLv3ContactHeader]`:
 
-- v4 streams yield `TCPCL` instances (one per framed packet);
+- v4 streams yield the `TCPCLv4ContactHeader` once, followed by bare v4
+  message instances (e.g. `TCPCLv4SessInit`, `TCPCLv4XferSegment`,
+  `TCPCLv4SessTerm`);
 - v3 streams yield the `TCPCLv3ContactHeader` once, followed by bare v3
   message instances (e.g. `TCPCLv3DataSegment`, `TCPCLv3DataAck`,
   `TCPCLv3Keepalive`, `TCPCLv3Shutdown`).
@@ -112,37 +117,100 @@ The parser auto-detects the version from the first bytes: a stream starting
 with `dtn!` + `0x03` is v3, `dtn!` + `0x04` is v4, anything else raises
 `ValueError`.
 
-**v3 parse errors are fatal.** v3 has no per-message magic to resynchronize
-on, so any malformed input — unknown type nibble, truncated SDNV, bad
-contact header — raises `ValueError` (with the byte offset and offending
-byte in the message) out of `feed()`. The parser leaves the un-consumed
-bytes in its buffer; the caller must discard the parser and tear down the
-connection. To resume parsing on a new connection, create a new
-`TCPCLStreamParser()`; the parser has no reset method. v4's silent-skip
-behavior is unchanged.
+**Parse errors are fatal.** Neither version has per-message magic to
+resynchronize on, so any malformed input — unknown type nibble, truncated
+SDNV, bad contact header — raises `ValueError` (with the byte offset and
+offending byte in the message) out of `feed()`. The parser leaves the
+un-consumed bytes in its buffer; the caller must discard the parser and tear
+down the connection.
 
 ## TCPCLv4 Framing (RFC 9174)
 
-Every v4 packet — including session setup — uses a fixed 10-byte header:
+A v4 stream opens with a fixed 6-byte **contact header**, then a sequence of
+messages, each prefixed by a single one-octet message type:
 
 ```text
-+--------+----------+----------+-----------+
-| Magic  | Version  | Length   | Type      |  Payload ...
-| 4 bytes| 1 byte   | 4 bytes  | 1 byte    |
-+--------+----------+----------+-----------+
+Contact Header (RFC 9174 §4.2, Figure 16):
++------+------+-------+
+| dtn! | 0x04 | flags |
++------+------+-------+
+
+Message Header (RFC 9174 §4.5, Figure 18): one-octet Message Type, then the
+type-specific body.
 ```
 
-- **Magic**: The 4-byte ASCII sequence `dtn!` (`b"dtn!"`). Every valid TCPCL
-  packet begins with this sentinel.
-- **Version**: A single byte indicating TCPCL version (4).
-- **Length**: A 4-byte big-endian unsigned integer giving the total number of
-  bytes from the **type** byte through the end of the payload (i.e., 1 + payload
-  length).
-- **Type**: A single byte identifying the message type.
+- **Contact Header**: `dtn!` (4 bytes) + Version `0x04` + Flags U8.
+  Bit `0x01` = CAN_TLS; other bits are reserved — send 0, ignore on receipt.
+  No keepalive interval, no EID, no length prefix in the contact header.
+  The contact header is modeled by `TCPCLv4ContactHeader` and is **not** a
+  message class — it is parsed once at the start of the stream by
+  `TCPCLStreamParser` (or emitted as the first element on a v4 stream).
+- **Message framing**: messages are **not** self-delimiting and carry no
+  length prefix. Total message length is computed from the message type and
+  the type-specific body (e.g. SESS_INIT carries its own Node ID and
+  extension-items lengths). Unknown message types raise `ValueError`
+  (fail-fast). RFC 9174 §5.1.2 defines MSG_REJECT for this case on the wire,
+  but the codec is not a session peer and does not emit MSG_REJECT on your
+  behalf.
+- **Message type codes** (RFC 9174 Table 2 / Table 14):
 
-The payload follows the 10-byte fixed header.
+| Code | Message | Notes |
+| --- | --- | --- |
+| `0x01` | XFER_SEGMENT | bundle data segment |
+| `0x02` | XFER_ACK | acknowledged length |
+| `0x03` | XFER_REFUSE | transfer refusal |
+| `0x04` | KEEPALIVE | zero body |
+| `0x05` | SESS_TERM | session termination |
+| `0x06` | MSG_REJECT | rejected message |
+| `0x07` | SESS_INIT | session negotiation |
 
-## TCPCLv4 Transfer Segment and Transfer Ack Wire Format
+  `0x00` is reserved; `0xF0`–`0xFF` are private/experimental.
+
+**`TCPCLv4` is not a framing layer.** Because v4 messages are not
+self-delimiting, `TCPCLv4.unpack` parses exactly one element per buffer and
+raises `ValueError` on trailing bytes. Callers handling a v4 stream must use
+`TCPCLStreamParser`, which derives message boundaries from the type-specific
+bodies. There is no `dtn!` + 4-byte-length wrapper anywhere in v4.
+
+## TCPCLv4 Message Bodies (RFC 9174)
+
+`TCPCLv4SessInit` (SESS_INIT, RFC 9174 §4.6, Figure 19):
+
+```text
+Keepalive Interval U16 | Segment MRU U64 | Transfer MRU U64 |
+Node ID Length U16 | Node ID Data |
+Session Extension Items Length U32 | Session Extension Items
+```
+
+The Node ID is kept as raw `bytes` (`node_id`); `node_id_str` is a best-effort
+UTF-8 decode for display only — RFC 9174 does not require URI validity and the
+codec does not enforce it. Session Extension Items are parsed as
+`TCPCLv4SessionExtensionItem` TLVs (Item Flags U8, Item Type U16, Item Length
+U16, Item Value); unknown item types round-trip byte-exact via the raw TLV
+bytes. `CRITICAL` (0x01) is exposed as a predicate; the codec does not act on
+it. If the declared Session Extension Items Length disagrees with the bytes
+actually remaining, `unpack()` raises `ValueError` naming the offset.
+
+`TCPCLv4SessionExtensionItem` / `TCPCLv4TransferExtensionItem` share the TLV
+layout (Figures 20 and 25): Item Flags U8 (`CRITICAL=0x01`) + Item Type U16 +
+Item Length U16 + Item Value.
+
+`TCPCLv4Keepalive` (KEEPALIVE, §5.1.1): one-octet type only, zero body;
+`unpack()` raises on any trailing bytes.
+
+`TCPCLv4MsgReject` (MSG_REJECT, §5.1.2, Figure 21): Reason Code U8
+(`0x01` Message Type Unknown, `0x02` Message Unsupported, `0x03` Message
+Unexpected) + Rejected Message Header (1 octet).
+
+`TCPCLv4XferRefuse` (XFER_REFUSE, §5.2.4, Figure 24): Reason Code U8
+(`0x00` Unknown, `0x01` Completed, `0x02` No Resources, `0x03` Retransmit,
+`0x04` Not Acceptable, `0x05` Extension Failure, `0x06` Session Terminating) +
+Transfer ID U64.
+
+`TCPCLv4SessTerm` (SESS_TERM, §6.1, Figure 27): Message Flags U8
+(`0x01` REPLY) + Reason Code U8 (`0x00` Unknown, `0x01` Idle timeout,
+`0x02` Version mismatch, `0x03` Busy, `0x04` Contact Failure,
+`0x05` Resource Exhaustion).
 
 `TCPCLv4XferSegment` (XFER_SEGMENT) and `TCPCLv4XferAck` (XFER_ACK) bodies
 follow RFC 9174 §5.2.2 and §5.2.3 exactly:
@@ -170,9 +238,12 @@ XFER_ACK (RFC 9174 Figure 23):
   attribute); v3 has no equivalent — ordering is implicit in the stream.
 - **Transfer Extension Items**: Present only on `TCPCLv4XferSegment` when
   `S=1`: a 4-byte big-endian length followed by that many bytes. Parsed/
-  emitted as an opaque `transfer_extension_items: bytes` blob — this
-  library does not interpret specific IANA-registered extension item
-  types.
+  emitted as an opaque `transfer_extension_items: bytes` blob on the segment
+  itself — `TCPCLv4TransferExtensionItem` is provided for callers that want
+  to decode the TLVs, but the segment codec does not interpret specific
+  IANA-registered extension item types. `unpack()` walks the items and raises
+  `ValueError` if an item's Item Length runs past the end of the list
+  (RFC 9174 Sec 5.2.2).
 - **Data length**: An 8-byte big-endian unsigned integer giving the exact
   length of the segment's data contents. `unpack()` requires the declared
   Data length to equal the number of bytes actually remaining in the
@@ -200,13 +271,13 @@ to the correct v4 message class for the given type.
 During **serialization** (`__bytes__`), the reverse lookup is needed: given a
 message object instance, we must determine its `(version, message_type)` pair.
 Since message classes do not store their own `message_type` value (it is only
-known at the `TCPCL` packet level), `__bytes__` iterates over `MESSAGE_MAP`
+known at the `TCPCLv4` packet level), `__bytes__` iterates over `MESSAGE_MAP`
 entries and uses `isinstance` to find the matching type. This requires that
 strategies and callers construct exact leaf-class instances (e.g.,
 `TCPCLv4XferSegment` rather than `TCPCLv4Message`).
 
-V3 messages are serialized directly (`bytes(msg)`), never through `TCPCL`;
-wrapping a v3 message in `TCPCL` raises `AttributeError`.
+V3 messages are serialized directly (`bytes(msg)`), never through `TCPCLv4`;
+wrapping a v3 message in `TCPCLv4` raises `AttributeError`.
 
 ## Stream Parser and Resynchronization
 
@@ -217,21 +288,26 @@ from the first bytes of the stream:
   is decoded first (the parser computes the header length from the SDNV EID
   length; a 64 KiB cap bounds hostile input), then each subsequent message is
   decoded from its type-nibble header.
-- A stream starting with `dtn!` + `0x04` is parsed as v4: the parser scans
-  for the `MAGIC` sentinel (`dtn!`) to find the start of each packet. When
-  `MAGIC` is not found, partial magic bytes (up to 3) are retained at the
-  buffer tail; older bytes are discarded once the buffer exceeds 3 bytes
-  without a match. When `MAGIC` is found at a non-zero offset, leading noise
-  bytes are discarded.
+- A stream starting with `dtn!` + `0x04` is parsed as v4: the 6-byte contact
+  header is decoded first and emitted once, then each subsequent message is
+  decoded from its one-octet type. Total message length is derived from the
+  type and the type-specific body (a shared two-phase length-derivation
+  helper, used by both `TCPCLv4.unpack` and the stream parser); nothing scans
+  for magic bytes, and no bytes are discarded to find a boundary.
+- A declared Session Extension Items Length or Transfer Extension Items
+  Length above `MAX_EXTENSION_ITEMS_LENGTH` (64 KiB) raises `ValueError` as soon
+  as the length field is read, before the list bytes are buffered.
 - Anything else raises `ValueError`.
 
-v3 parse errors are fatal, as described in the v3 stream section above. v4
-keeps its historical behavior: a frame that starts with `MAGIC` but fails to
-unpack is silently skipped (`except (ValueError, struct.error): continue`).
+**Parse errors are fatal.** Both versions raise `ValueError` (carrying the
+byte offset and offending byte) and do not attempt to resynchronize — neither
+has per-message magic to resync on. Unknown v4 message types raise
+`ValueError` naming the offset. The caller must discard the parser and tear
+down the connection. There is no silent skip.
 
 ## BPv7 Bundle Extraction
 
-In TCPCL, a BPv7 bundle can be embedded inside a transfer segment message,
+In TCPCLv3/TCPCLv4, a BPv7 bundle can be embedded inside a transfer segment message,
 and that bundle can be split across multiple segment messages.
 
 - **Single-segment case** (`S=1, E=1`): handled directly in
@@ -258,11 +334,11 @@ and that bundle can be split across multiple segment messages.
     buffer, since a terminated session cannot continue a transfer.
   - **Known limitation**: neither segment class exposes a transfer/session
     identifier field, so reassembly cannot distinguish between two
-    interleaved transfers. This relies on the TCPCL spec's guarantee that a
-    connection direction carries only one transfer at a time; the
-    stale-transfer-abort rule above is the safety net if that guarantee is
-    violated by a non-compliant peer. A single `TCPCLStreamParser` instance
-    holds exactly one reassembly buffer, so it must be used for one
+    interleaved transfers. This relies on the TCPCLv3/TCPCLv4 spec's
+    guarantee that a connection direction carries only one transfer at a
+    time. The stale-transfer-abort rule above is the safety net if that
+    guarantee is violated by a non-compliant peer. A single `TCPCLStreamParser`
+    instance holds exactly one reassembly buffer, so it must be used for one
     connection direction at a time; feeding it segments interleaved from
     multiple flows (e.g. both directions of a capture) will corrupt
     reassembly.
@@ -271,10 +347,14 @@ and that bundle can be split across multiple segment messages.
     own final fragment. Re-serializing that message object directly
     (`bytes(message)`) does not round-trip the full multi-segment bundle.
 
-## Stream Parser Error Recovery
+## Scope Limits
 
-See "Stream Parser and Resynchronization" above: v3 errors are raised as
-`ValueError` and are unrecoverable; v4 errors are silently skipped.
+bespokebpv7 is a codec. For TCPCLv4 it implements the wire formats (contact
+header, all seven message types, extension-item TLVs) and a fail-fast stream
+parser. It does **not** implement TLS negotiation, keepalive timers, the
+session state machine, or any enforcement of RFC 9174 negotiation rules
+(e.g. session keepalive = minimum of the two peers' intervals, transfer/
+segment limits = peer MRU). Those are the caller's responsibility.
 
 ## Design Notes
 
