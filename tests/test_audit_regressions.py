@@ -147,6 +147,7 @@ def test_bpsec_invalid_scope_message() -> None:
         parm_id=parm_id,  # type: ignore[arg-type]
         scope_enum=_StrictScope,  # type: ignore[arg-type]
         scope_attr="integrity_scope_flags",
+        context_id=bpsec.BIB_SECURITY_CONTEXT_ID,
     )
     with pytest.raises(ValueError, match="BIB security data is malformed: invalid"):
         bpsec._restore_scope_flags(

@@ -29,6 +29,14 @@ All notable changes to this project will be documented in this file.
     raises `ValueError` (with byte offset and offending byte) and does not
     resynchronize; v4 retains its previous skip-on-error behavior.
 - **Breaking change (wire format):** The default BPSec `security_source` now encodes as `[1, 0]` (`dtn:none`) instead of `[1, "none"]`, and `ipn:2.1` encodes as `[2, [2, 1]]`. Legacy decoded `[1, "none"]` values are kept and re-encoded unchanged. Fixes #90.
+- **BPSec decode (behavior change):**
+  - A decoded CBOR text security source is kept verbatim instead of being
+    parsed as a URI, so `"dtn:node"` re-encodes as text.
+  - Text that is not a valid URI (for example `"foo"`) decodes as raw
+    passthrough instead of raising `ValueError`.
+  - Scope parameters 3 (BIB) and 4 (BCB) are read as scope flags only under
+    the security context that defines them (1 and 2). Under another context
+    they stay ordinary parameters and no longer cause a decode error.
 - **Public API:** `EndpointID` (in `bundle_params`) is exported from `bespokebpv7`. `CTBundleSequence.dest_seq` is an `EndpointID` (was `int | list[Any]`). Encoding is unchanged.
 - **EID setters:** The EID setters on `BundleRoute`, `BaseStatusReport`, `CRBundleSequence`, and the extension classes (`PreviousNodeExt`, `CustodyTransferExt`, `CompressedReportingExt`) accept `EndpointID` as well as `str` and list input. Getters still return `str`.
 - **`calculate_crc`:** Replaces the CRC field with its null fill (`CRCType.fill_value`) before hashing, as its docstring stated. Callers in `bpv7.py` already passed the fill, so their output is unchanged. `blocks.py` `update_crc` output changes only when the stored CRC was not the null fill. Refs #44.
