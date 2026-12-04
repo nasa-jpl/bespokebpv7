@@ -39,6 +39,9 @@ software to foreign countries or providing access to foreign persons.
 *****************************************************************************
 """
 
+import re
+import warnings
+
 import cbor2
 import pytest
 from hypothesis import given
@@ -53,6 +56,8 @@ from bespokebpv7 import (
     format_eid,
     parse_eid_string,
 )
+from bespokebpv7.admin_records import CompressedReportSignal
+from bespokebpv7.block_enum import AdminRecordType, BlockFlags
 from bespokebpv7.blocks import CanonicalBlock, CanonicalBlockInit, PrimaryBlock
 from bespokebpv7.bundle_params import (
     BundleFragmentation,
@@ -73,7 +78,7 @@ def test_bpv7_structure() -> None:
 
 
 def test_bpv7_add_blocks() -> None:
-    """Verify adding blocks works correctly."""
+    """Added payload and canonical blocks are retrievable by block type."""
     age = 500
     bundle = BPv7()
     bundle.add_payload_block(b"payload")
@@ -90,7 +95,7 @@ def test_bpv7_add_blocks() -> None:
     assert isinstance(a_blk, BundleAgeExt)
     assert a_blk.age == age
 
-    # Verify returns None on non-existing block
+    # A block type that was never added returns None.
     no_blk = bundle.get_block_by_type(BlockType.BCB)
     assert no_blk is None
 
@@ -199,7 +204,7 @@ def test_bpv7_unpack_preserves_duplicate_block_type(
 
 
 def test_bpv7_unpack_crc_check() -> None:
-    """Test that unpacking checks CRC and captures the specific mismatch warning."""
+    """Unpacking a primary block with a bad CRC emits a CRC mismatch warning."""
     b1 = BPv7()
     b1.primary_block.crc_type = CRCType.CRC16
     b1.primary_block.update_crc()
@@ -210,6 +215,34 @@ def test_bpv7_unpack_crc_check() -> None:
 
     with pytest.warns(UserWarning, match="Primary Block CRC mismatch!"):
         BPv7(tampered)
+
+
+@given(stale_crc=st.binary(min_size=2, max_size=2))
+def test_update_crc_ignores_stale_crc_value(stale_crc: bytes) -> None:
+    """update_crc gives the same CRC for any stale 2-byte value as for the fill."""
+    bundle = BPv7()
+    pb = bundle.primary_block
+    pb.crc_type = CRCType.CRC16
+    pb.crc = CRCType.CRC16.fill_value
+    pb.update_crc()
+    expected = pb.crc
+
+    pb.crc = stale_crc
+    pb.update_crc()
+    assert pb.crc == expected
+
+
+def test_unpack_crc_verification_unchanged() -> None:
+    """A valid CRC16 primary block unpacks without a mismatch warning."""
+    bundle = BPv7()
+    bundle.primary_block.crc_type = CRCType.CRC16
+    bundle.primary_block.update_crc()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        BPv7(bytes(bundle))
+
+    assert not [w for w in caught if "CRC mismatch" in str(w.message)]
 
 
 def test_unpack_decode_errors() -> None:
@@ -283,15 +316,12 @@ def test_fragmentation_settings() -> None:
 
 def test_bpv7_debug_mode(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify that debug mode prints output during parsing."""
-    # Create a simple bundle
     b_src = BPv7()
     b_src.add_payload_block(b"test_debug")
     raw_data = bytes(b_src)
 
-    # Unpack with debug=True
     BPv7(raw_data, debug=True)
 
-    # Check stdout for debug messages
     captured = capsys.readouterr()
     assert "received:  9f" in captured.out
     assert "processed: 9f" in captured.out
@@ -349,6 +379,21 @@ def test_bpv7_unpack_raises_on_truncated_block_array() -> None:
         BPv7(raw_bytes)
 
 
+def test_bpv7_unpack_error_names_block_index() -> None:
+    """A malformed canonical block error names its bundle array index."""
+    pb_list = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    truncated_block = [1, 2, 0, 0]
+    raw_bytes = (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(truncated_block)
+        + b"\xff"
+    )
+
+    with pytest.raises(ValueError, match="bundle index 1"):
+        BPv7(raw_bytes)
+
+
 def test_bpv7_unpack_raises_on_truncated_admin_record() -> None:
     """Verify that BPv7.unpack() raises ValueError on truncated admin records in ADU."""
     # Set ADU_IS_ADMIN_RECORD flag (1 << 1 = 2)
@@ -373,6 +418,58 @@ def test_bpv7_unpack_raises_on_truncated_admin_record() -> None:
         BPv7(raw_bytes)
 
 
+def _bundle_with_admin_payload(admin_data: bytes) -> bytes:
+    """Build an indefinite-length bundle whose payload block is an admin record.
+
+    Returns:
+        The serialized bundle bytes.
+
+    """
+    pb_list = [7, 2, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    admin_block = [1, 2, 0, 0, admin_data]
+    return (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(admin_block)
+        + b"\xff"
+    )
+
+
+def _admin_payload_is_rejected(payload: bytes) -> bool:
+    """Check whether the admin payload fails to decode as a CBOR array.
+
+    Returns:
+        True when decoding fails or does not yield a list, False otherwise.
+
+    """
+    try:
+        bundle_converter.loads(payload, list)
+    except (cbor2.CBORDecodeError, TypeError):
+        return True
+    return False
+
+
+@given(
+    item=st.one_of(
+        st.integers(),
+        st.text(),
+        st.binary(),
+        st.dictionaries(st.text(), st.integers(), max_size=3),
+    )
+)
+def test_bpv7_unpack_wraps_non_array_admin_payload(item: object) -> None:
+    """Any CBOR item that is not an array raises ValueError, not a decode error."""
+    with pytest.raises(ValueError, match="Admin record payload is not a CBOR array"):
+        BPv7(_bundle_with_admin_payload(cbor2.dumps(item)))
+
+
+@given(admin_data=st.binary(max_size=32).filter(_admin_payload_is_rejected))
+def test_bpv7_unpack_wraps_undecodable_admin_payload(admin_data: bytes) -> None:
+    """Admin payload bytes that do not decode to an array raise ValueError."""
+    with pytest.raises(ValueError, match="Admin record payload is not a CBOR array"):
+        BPv7(_bundle_with_admin_payload(admin_data))
+
+
 _PB_LIST = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
 
 
@@ -383,15 +480,41 @@ _PB_LIST = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
         ([5], "Primary block CBOR item is not an array"),
         ([[7, 0, 0]], "Primary block CBOR array too short"),
         ([[*_PB_LIST[:6], 1000, 100]], "creation timestamp must be a 2-element array"),
-        ([_PB_LIST, 7], "Canonical block CBOR item is not an array"),
+        (
+            [_PB_LIST, 7],
+            (
+                r"Canonical block at bundle index 1: "
+                r"Canonical block CBOR item is not an array"
+            ),
+        ),
     ],
 )
-def test_bpv7_unpack_raises_value_error_on_malformed_shapes(
+def test_bpv7_unpack_raises_error_on_malformed_shapes(
     bundle_item: object, message: str
 ) -> None:
-    """Verify that BPv7.unpack() rejects malformed CBOR shapes with ValueError."""
+    """Verify malformed shapes raise ValueError, with block-index context for blocks."""
     with pytest.raises(ValueError, match=message):
         BPv7(bundle_converter.dumps(bundle_item))
+
+
+@given(item=st.one_of(st.text(), st.binary(), st.integers()))
+def test_bpv7_unpack_wraps_non_array_canonical_block(item: object) -> None:
+    """Any non-array canonical block item raises ValueError with block-index context."""
+    pattern = (
+        r"Canonical block at bundle index 1: Canonical block CBOR item is not an array"
+    )
+    with pytest.raises(ValueError, match=pattern):
+        BPv7(bundle_converter.dumps([_PB_LIST, item]))
+
+
+def test_bpv7_unpack_wraps_wrong_typed_eid_in_primary_block() -> None:
+    """A non-list, non-string EID raises ValueError naming the root cause."""
+    pb_list = [7, 2, 0, 5, [1, "src"], [1, "report"], [1000, 0], 100]
+    pattern = re.escape("Primary block CBOR item is not an array: ") + re.escape(
+        "EID must be a string or a list"
+    )
+    with pytest.raises(ValueError, match=pattern):
+        BPv7(bundle_converter.dumps([pb_list]))
 
 
 def test_bpv7_unpack_raises_on_truncated_fragment_fields() -> None:
@@ -402,3 +525,74 @@ def test_bpv7_unpack_raises_on_truncated_fragment_fields() -> None:
         ValueError, match="Fragmented primary block CBOR array too short"
     ):
         BPv7(bundle_converter.dumps([pb_list]))
+
+
+def test_bpv7_unpack_wraps_block_field_type_errors() -> None:
+    """A block field with the wrong CBOR type raises ValueError, not TypeError."""
+    pb_list = [7, 0, 0, [1, "dest"], [1, "src"], [1, "report"], [1000, 0], 100]
+    bad_block = [1, [1, 2], 0, 0, b"payload"]
+    raw_bytes = (
+        b"\x9f"
+        + bundle_converter.dumps(pb_list)
+        + bundle_converter.dumps(bad_block)
+        + b"\xff"
+    )
+
+    with pytest.raises(ValueError, match="malformed field types"):
+        BPv7(raw_bytes)
+
+
+def test_bytes_uses_raw_primary_override() -> None:
+    """A raw primary override is emitted verbatim inside the indefinite array."""
+    bundle = BPv7()
+    bundle.primary_block.raw_override = b"\x88RAWPRIMARY"
+
+    assert bytes(bundle) == b"\x9f\x88RAWPRIMARY\xff"
+
+
+@given(payload=st.binary(max_size=256))
+def test_len_matches_serialized_length(payload: bytes) -> None:
+    """len() reports the size of the serialized bundle for any payload."""
+    bundle = BPv7()
+    bundle.add_payload_block(payload)
+
+    assert len(bundle) == len(bytes(bundle))
+
+
+@given(flag=st.sampled_from(list(BlockFlags)))
+def test_add_payload_block_keeps_nonzero_flags(flag: BlockFlags) -> None:
+    """Each defined non-empty payload block flag is stored on the payload block."""
+    bundle = BPv7()
+    bundle.add_payload_block(b"hello", flags=flag)
+
+    assert int(bundle.blocks[BlockType.PAYLOAD_BLOCK].flags) == int(flag)
+
+
+@given(flag=st.sampled_from(list(BlockFlags)))
+def test_add_canonical_block_uses_supplied_flags(flag: BlockFlags) -> None:
+    """Each defined block_flags value is applied to the added canonical block."""
+    bundle = BPv7()
+    bundle.add_canonical_block(
+        {"block_type": BlockType.HOP_COUNT, "block_flags": flag},
+        cbor2.dumps([16, 0]),
+    )
+
+    assert int(bundle.blocks[BlockType.HOP_COUNT].flags) == int(flag)
+
+
+def test_resolve_block_class_selects_admin_record_by_type() -> None:
+    """An admin-record payload resolves to the class registered for its record type."""
+    bundle = BPv7()
+    bundle.primary_block.adu_is_admin = True
+    exts = [
+        None,
+        None,
+        None,
+        None,
+        cbor2.dumps([int(AdminRecordType.COMPRESSED_REPORT_SIGNAL), {}]),
+    ]
+
+    assert (
+        bundle._resolve_block_class(exts, BlockType.PAYLOAD_BLOCK)
+        is CompressedReportSignal
+    )

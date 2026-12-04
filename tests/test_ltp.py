@@ -115,6 +115,59 @@ def test_ltp_wrapper_empty_buffer() -> None:
         LTP(b"")
 
 
+def test_ltp_bytes_empty_when_segment_cleared() -> None:
+    """Verify that a packet with no segment serializes to an empty byte string."""
+    ltp_packet = LTP()
+    ltp_packet.segment = None  # type: ignore[assignment]
+    assert bytes(ltp_packet) == b""
+
+
+def test_ltp_bytes_returns_raw_override_verbatim() -> None:
+    """Verify that a raw override is emitted exactly, bypassing re-serialization."""
+    raw = b"\x01\x02\x03\xff"
+    ltp_packet = LTP()
+    ltp_packet.raw_override = raw
+    assert bytes(ltp_packet) == raw
+
+
+def test_ltp_str_reports_empty_packet() -> None:
+    """Verify the debug string for a packet with no segment."""
+    ltp_packet = LTP()
+    ltp_packet.segment = None  # type: ignore[assignment]
+    assert str(ltp_packet) == "LTP Packet (Empty)"
+
+
+def test_ltp_str_reports_type_session_and_bundle() -> None:
+    """Verify the debug string names the segment type, session, and embedded bundle."""
+    report = ReportAckSegment()
+    report.segment_type = LTPSegmentType.REPORT_ACK
+    report.session_originator = 7
+    report.session_number = 9
+
+    ltp_packet = LTP()
+    ltp_packet.segment = report
+    text = str(ltp_packet)
+    assert text.startswith(
+        f"LTP Packet - Type: {LTPSegmentType.REPORT_ACK.name}, Session: 7:9"
+    )
+    assert "Contains" not in text
+
+    ltp_packet.bpv7 = BPv7()
+    text_with_bundle = str(ltp_packet)
+    assert "\n  -> Contains " in text_with_bundle
+    assert text_with_bundle.endswith(repr(ltp_packet.bpv7))
+
+
+@given(session_originator=st.integers(min_value=0, max_value=10000))
+def test_ltp_repr_wraps_segment_repr(session_originator: int) -> None:
+    """Verify the REPR embeds the wrapped segment's REPR for any session originator."""
+    report = ReportAckSegment()
+    report.session_originator = session_originator
+    ltp_packet = LTP()
+    ltp_packet.segment = report
+    assert repr(ltp_packet) == f"LTP(segment={report!r})"
+
+
 @given(
     src_eid=st_eid,
     dst_eid=st_eid,

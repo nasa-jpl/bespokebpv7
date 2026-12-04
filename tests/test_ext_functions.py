@@ -352,3 +352,107 @@ def test_eid_constructor_does_not_alias_the_callers_list(cls: type, attr: str) -
     block = cls(**{attr: eid})
     eid[1][1] = 99
     assert getattr(block, attr) == "ipn:3.1"
+
+
+def _ext_with_data(ext_cls: type, data_items: list[Any]) -> Any:
+    """Round-trip an extension block whose CBOR data array is replaced by data_items.
+
+    Returns:
+        The decoded extension block.
+
+    """
+    wire = bundle_converter.unstructure(ext_cls(block_number=2))
+    # Index 4 is the block data slot in the canonical block layout (blocks.py);
+    # the serialized data it holds is bytes, so the slot is checked before replacing.
+    assert isinstance(wire[4], bytes)
+    wire[4] = cbor2.dumps(data_items)
+    return bundle_converter.structure(wire, ext_cls)
+
+
+_HOP_COUNT_ARRAY_LEN = 2
+_CTEB_ARRAY_LEN = 3
+_BPQ_ARRAY_LEN = 4
+
+
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _HOP_COUNT_ARRAY_LEN
+    )
+)
+def test_hop_count_wrong_length_data_keeps_defaults(data_items: list[int]) -> None:
+    """Hop Count data whose array length is not 2 leaves the hop fields at defaults."""
+    decoded = _ext_with_data(HopCountExt, data_items)
+    default = HopCountExt()
+
+    assert decoded.hop_limit == default.hop_limit
+    assert decoded.hop_count == default.hop_count
+
+
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _CTEB_ARRAY_LEN
+    )
+)
+def test_custody_transfer_wrong_length_data_keeps_defaults(
+    data_items: list[int],
+) -> None:
+    """CTEB data whose array length is not 3 leaves the sequence fields at defaults."""
+    decoded = _ext_with_data(CustodyTransferExt, data_items)
+    default = CustodyTransferExt()
+
+    assert decoded.sequence_num == default.sequence_num
+    assert decoded.sequence_id == default.sequence_id
+
+
+@given(
+    data_items=st.lists(st.integers(), max_size=6).filter(
+        lambda x: len(x) != _BPQ_ARRAY_LEN
+    )
+)
+def test_bpq_wrong_length_data_keeps_defaults(data_items: list[int]) -> None:
+    """BPQ data whose array length is not 4 leaves the QoS fields at defaults."""
+    decoded = _ext_with_data(BPQExt, data_items)
+    default = BPQExt()
+
+    assert decoded.qos_flags == default.qos_flags
+    assert decoded.class_of_service == default.class_of_service
+    assert decoded.ordinal == default.ordinal
+    assert decoded.data_label == default.data_label
+
+
+def test_compressed_report_set_status_flag_accumulates() -> None:
+    """Setting a second status flag keeps the first one set."""
+    ext = CompressedReportingExt(block_number=2)
+    ext.set_status_flag(CREBFlags.RECV_REPORT_REQ)
+    ext.set_status_flag(CREBFlags.DELIV_REPORT_REQ)
+
+    assert (
+        ext.status_report_flags
+        == CREBFlags.RECV_REPORT_REQ | CREBFlags.DELIV_REPORT_REQ
+    )
+
+
+def test_compressed_report_clear_status_flag_on_unset_block() -> None:
+    """Clearing a flag on a block with no flags yet leaves the flags at zero."""
+    ext = CompressedReportingExt(block_number=2)
+    ext.clear_status_flag(CREBFlags.RECV_REPORT_REQ)
+
+    assert ext.status_report_flags == CREBFlags(0)
+
+
+def test_compressed_report_clear_status_flag_keeps_other_bits() -> None:
+    """Clearing one status flag leaves the other set flags intact."""
+    ext = CompressedReportingExt(block_number=2)
+    ext.set_status_flag(CREBFlags.RECV_REPORT_REQ)
+    ext.set_status_flag(CREBFlags.DELIV_REPORT_REQ)
+    ext.clear_status_flag(CREBFlags.RECV_REPORT_REQ)
+
+    assert ext.status_report_flags == CREBFlags.DELIV_REPORT_REQ
+
+
+def test_compressed_report_unset_eids_read_as_none() -> None:
+    """Source and report-to EIDs that were never set read back as None."""
+    ext = CompressedReportingExt(block_number=2)
+
+    assert ext.block_src_admin_eid is None
+    assert ext.report_to_eid is None

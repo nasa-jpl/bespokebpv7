@@ -44,7 +44,9 @@ Convert 'ipn:allocator.node.service',
 
 **Raises:**
 
-- `ValueError`: if the given format does not match a valid scheme.
+- `ValueError`: if an IPN allocator or node does not fit in 32 bits, the list
+  is empty, or an IPN list has no SSP (a single element).
+- `TypeError`: if the input is not a string or a list.
 
 ---
 

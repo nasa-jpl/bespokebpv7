@@ -36,7 +36,7 @@ a {
         "filter": {
             "rule_id": 310,
             "role": "a",
-            "src": "ipn:2.*",
+            "src": "ipn:2.1",
             "dest": "ipn:3.*",
             "tgt": 0
         },

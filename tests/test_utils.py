@@ -47,6 +47,7 @@ from strategies import st_eid
 from bespokebpv7 import CRCType
 from bespokebpv7.block_enum import SchemeCode
 from bespokebpv7.utils import (
+    _parse_ipn_list,  # ruff: ignore[import-private-name]
     calculate_crc,
     decode_sdnv,
     encode_sdnv,
@@ -82,7 +83,7 @@ def test_parse_eid_defaults() -> None:
 
 
 def test_parse_ipn_eid() -> None:
-    """Verify parsing of the updated IPN scheme."""
+    """Verify parsing of the IPN scheme."""
     # Standard default allocator
     assert parse_eid_string("ipn:1.2") == [int(SchemeCode.IPN), [0, 1, 2]]
 
@@ -108,7 +109,7 @@ def test_parse_ipn_eid() -> None:
 
 
 def test_format_ipn_eid() -> None:
-    """Verify formatting of the updated IPN scheme."""
+    """Verify formatting of the IPN scheme."""
     # Standard default allocator
     assert format_eid([int(SchemeCode.IPN), [0, 1, 2]]) == "ipn:1.2"
 
@@ -157,7 +158,14 @@ def test_calculate_crc() -> None:
     assert crc32
     assert len(crc32) == len(CRCType.CRC32.fill_value)
 
-    assert calculate_crc(data, CRCType.NONE) is None
+
+@pytest.mark.parametrize("crc_type", [CRCType.CRC16, CRCType.CRC32])
+@given(stale_crc=st.binary(max_size=8))
+def test_calculate_crc_uses_fill_value(crc_type: CRCType, stale_crc: bytes) -> None:
+    """Hash the CRC field as its null fill, ignoring any stale value."""
+    stale = [1, 2, stale_crc]
+    filled = [1, 2, crc_type.fill_value]
+    assert calculate_crc(stale, crc_type) == calculate_crc(filled, crc_type)
 
 
 # ==========================================
@@ -210,3 +218,74 @@ def test_parse_ipn_null_uri() -> None:
 
     # Case with 2-element CBOR input (FQNN=0)
     assert parse_eid_string([int(SchemeCode.IPN), [0, 1]]) == [int(SchemeCode.DTN), 0]
+
+
+def test_parse_eid_string_rejects_empty_list() -> None:
+    """An empty EID list is rejected; this boundary case is kept as an example."""
+    with pytest.raises(ValueError, match="EID list is empty"):
+        parse_eid_string([])
+
+
+@given(
+    too_large=st.integers(min_value=2**32, max_value=2**40),
+    other=st.integers(min_value=0, max_value=2**32 - 1),
+    service=st.integers(min_value=1, max_value=2**32 - 1),
+    position=st.integers(min_value=0, max_value=1),
+)
+def test_parse_eid_string_rejects_out_of_range_allocator_or_node(
+    too_large: int, other: int, service: int, position: int
+) -> None:
+    """An allocator or node at or above 2**32 is rejected in string and list forms."""
+    # position 0 places the oversized value in the allocator slot,
+    # position 1 in the node slot of the 3-part ipn form.
+    parts = [other, other, service]
+    parts[position] = too_large
+    allocator, node, svc = parts
+
+    with pytest.raises(ValueError, match="fit in 32 bits"):
+        parse_eid_string(f"ipn:{allocator}.{node}.{svc}")
+    with pytest.raises(ValueError, match="fit in 32 bits"):
+        parse_eid_string([int(SchemeCode.IPN), [allocator, node, svc]])
+
+
+@given(
+    bad_eid=st.one_of(
+        st.integers(),
+        st.none(),
+        st.floats(allow_nan=False),
+        st.binary(),
+        st.tuples(st.integers()),
+        st.dictionaries(st.text(), st.integers(), max_size=2),
+    )
+)
+def test_parse_eid_string_rejects_non_string_non_list(bad_eid: object) -> None:
+    """Non-string, non-list input raises TypeError."""
+    with pytest.raises(TypeError, match="must be a string or a list"):
+        parse_eid_string(bad_eid)  # type: ignore[arg-type]
+
+
+def test_calculate_crc_without_algorithm_returns_none() -> None:
+    """CRCType.NONE has no CRC algorithm, so calculate_crc returns None."""
+    assert calculate_crc([1, 0, 0, 0, b""], CRCType.NONE) is None
+
+
+def test_parse_eid_string_ipn_list_with_non_list_ssp_is_copied() -> None:
+    """An IPN list whose SSP is not a list is returned as an unchanged copy."""
+    eid = [SchemeCode.IPN, 5]
+    parsed = parse_eid_string(eid)
+
+    assert parsed == [SchemeCode.IPN, 5]
+    assert parsed is not eid
+
+
+def test_parse_eid_string_ipn_list_with_unexpected_ssp_length_is_copied() -> None:
+    """An IPN SSP list that is neither 2 nor 3 items is passed through unchanged."""
+    parsed = parse_eid_string([SchemeCode.IPN, [1, 2, 3, 4]])
+
+    assert parsed == [SchemeCode.IPN, [1, 2, 3, 4]]
+
+
+def test_parse_ipn_list_helper_rejects_empty_list() -> None:
+    """The IPN list helper rejects an empty list."""
+    with pytest.raises(ValueError, match="EID list is empty"):
+        _parse_ipn_list([])

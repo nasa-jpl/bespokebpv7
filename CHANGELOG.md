@@ -2,6 +2,68 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **TCPCL v3 wire format rewritten to RFC 7242.** The previous v3 framing was
+  not wire-compatible with RFC 7242 or with ION. This is a breaking change:
+  - `TCPCLStreamParser` now auto-detects v3 vs v4 from the leading bytes.
+    v3 streams start with the contact header (`dtn!` + `0x03`) and are parsed
+    as RFC 7242 framing (one-byte type-nibble header, SDNV length fields, no
+    per-message magic, no length prefix). v4 framing is unchanged.
+  - `TCPCLStreamParser.feed()` now returns
+    `list[TCPCL | TCPCLMessage | TCPCLv3ContactHeader]`. v4 streams yield
+    `TCPCL` instances as before; v3 streams yield the `TCPCLv3ContactHeader`
+    once, followed by bare v3 message instances.
+  - `TCPCLv3MessageType` renumbered to the RFC 7242 type nibbles
+    (`DATA_SEGMENT` 1, `ACK_SEGMENT` 2, `REFUSE_BUNDLE` 3, `KEEPALIVE` 4,
+    `SHUTDOWN` 5, `LENGTH` 6). `CONTACT` was removed.
+  - `TCPCLv3DataSegment`: dropped `sequence_number`; the header is now
+    `0x10 | (S<<1) | E` followed by an SDNV data length.
+  - `TCPCLv3DataAck`: `sequence_number` replaced by `acknowledged_length`
+    (cumulative bytes, SDNV-encoded).
+  - `TCPCLv3Shutdown`: now carries `reason: int | None` and
+    `reconnection_delay: int | None` per the `0x50 | (R<<1) | D` format.
+  - V3 parse errors out of `TCPCLStreamParser.feed()` are fatal: the parser
+    raises `ValueError` (with byte offset and offending byte) and does not
+    resynchronize; v4 retains its previous skip-on-error behavior.
+- **Breaking change (wire format):** The default BPSec `security_source` now encodes as `[1, 0]` (`dtn:none`) instead of `[1, "none"]`, and `ipn:2.1` encodes as `[2, [2, 1]]`. Legacy decoded `[1, "none"]` values are kept and re-encoded unchanged. Fixes #90.
+- **BPSec decode (behavior change):**
+  - A decoded CBOR text security source is kept verbatim instead of being
+    parsed as a URI, so `"dtn:node"` re-encodes as text.
+  - Text that is not a valid URI (for example `"foo"`) decodes as raw
+    passthrough instead of raising `ValueError`.
+  - Scope parameters 3 (BIB) and 4 (BCB) are read as scope flags only under
+    the security context that defines them (1 and 2). Under another context
+    they stay ordinary parameters and no longer cause a decode error.
+- **Public API:** `EndpointID` (in `bundle_params`) is exported from `bespokebpv7`. `CTBundleSequence.dest_seq` is an `EndpointID` (was `int | list[Any]`). Encoding is unchanged.
+- **EID setters:** The EID setters on `BundleRoute`, `BaseStatusReport`, `CRBundleSequence`, and the extension classes (`PreviousNodeExt`, `CustodyTransferExt`, `CompressedReportingExt`) accept `EndpointID` as well as `str` and list input. Getters still return `str`.
+- **`calculate_crc`:** Replaces the CRC field with its null fill (`CRCType.fill_value`) before hashing, as its docstring stated. Callers in `bpv7.py` already passed the fill, so their output is unchanged. `blocks.py` `update_crc` output changes only when the stored CRC was not the null fill. Refs #44.
+
+### Removed
+
+- `TCPCLv3Contact` (superseded by `TCPCLv3ContactHeader`).
+- `TCPCLV3_DATA_SEG_HEADER_SIZE`, `TCPCLV3_DATA_ACK_SIZE`, and the
+  `TCPCL_DATA_SEG_FLAGS_S` / `TCPCL_DATA_SEG_FLAGS_E` constants.
+- V3 entries in `MESSAGE_MAP` (now v4-only).
+
+### Added
+
+- `TCPCLv3ContactHeader`: standalone `dpkt.Packet` for the RFC 7242 §4.1
+  contact header, plus `TCPCLv3ContactFlags` (`ACK_REQUEST`,
+  `REACTIVE_FRAGMENTATION`, `REFUSAL_SUPPORT`, `LENGTH_REQUEST`).
+- `TCPCLv3RefuseBundle`, `TCPCLv3Length`, and spec-compliant
+  `TCPCLv3Keepalive` wire encoding.
+
+### Fixed
+
+- `BPv7.unpack` errors for a malformed canonical block name its bundle array index. Refs #45.
+- `DataSegment` raises `ValueError` when the payload is shorter than declared. Refs #44.
+- `TCPCL.unpack` raises `ValueError` for a zero length. Refs #44.
+- Wrong-type input to a canonical block item now raises `TypeError` instead of `ValueError`; at the `BPv7(...)` boundary this is wrapped as `ValueError` with the bundle-index context, so the public malformed-bundle contract is unchanged.
+- `parse_eid_string` raises `TypeError` instead of `ValueError` when the input is not a string or list.
+
 ## [0.6.0] 2026-09-28
 
 ### Added

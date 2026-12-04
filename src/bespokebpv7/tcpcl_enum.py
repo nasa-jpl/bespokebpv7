@@ -17,9 +17,9 @@
 *****************************************************************************
  Title: TCP Convergence Layer Enumerations
  Author: Nate Richard
- Modified: 09/22/2026
+ Modified: 11/24/2026
  Company: JPL
- Date:   09/22/2026
+ Date:   11/24/2026
 
  File: tcpcl_enum.py
  Description:
@@ -39,7 +39,7 @@
 *****************************************************************************
 """
 
-from enum import IntEnum
+from enum import IntEnum, IntFlag
 
 
 class TCPCLVersion(IntEnum):
@@ -50,13 +50,32 @@ class TCPCLVersion(IntEnum):
 
 
 class TCPCLv3MessageType(IntEnum):
-    """TCPCL v3 Message Types (RFC 7242)."""
+    """TCPCL v3 Message Types (RFC 7242, Section 5.1, Table 2).
 
-    CONTACT = 1
-    KEEPALIVE = 2
-    SHUTDOWN = 3
-    DATA_SEGMENT = 4
-    DATA_ACK = 5
+    The member values are raw nibble values: each is the high nibble of the
+    one-byte message header, not a full byte. The low nibble carries per-message
+    flags.
+    """
+
+    DATA_SEGMENT = 0x1
+    ACK_SEGMENT = 0x2
+    REFUSE_BUNDLE = 0x3
+    KEEPALIVE = 0x4
+    SHUTDOWN = 0x5
+    LENGTH = 0x6
+
+
+class TCPCLv3ContactFlags(IntFlag):
+    """TCPCL v3 contact-header flags (RFC 7242, Section 4.1, Table 1).
+
+    The high nibble of the flags byte is reserved and must be ignored on
+    receipt; senders should transmit zero.
+    """
+
+    ACK_REQUEST = 0x01
+    REACTIVE_FRAGMENTATION = 0x02
+    REFUSAL_SUPPORT = 0x04
+    LENGTH_REQUEST = 0x08
 
 
 class TCPCLv4MessageType(IntEnum):

@@ -42,10 +42,7 @@
 import timeit
 
 from bespokebpv7 import (
-    TCPCL,
     TCPCLv3DataSegment,
-    TCPCLv3MessageType,
-    TCPCLVersion,
 )
 from bespokebpv7.bpv7 import BPv7
 from bespokebpv7.ltp import LTP
@@ -66,16 +63,16 @@ def create_test_bundle(payload_data: bytes) -> bytes:
     return bytes(bundle)
 
 
-def bench_tcpcl_unpack(buf: bytes) -> TCPCL:
-    """Unpack a TCPCL packet from a buffer.
+def bench_tcpcl_unpack(buf: bytes) -> TCPCLv3DataSegment:
+    """Unpack a TCPCL v3 DATA_SEGMENT message from a buffer.
 
     Returns:
-        Parsed TCPCL packet
+        Parsed TCPCL v3 DATA_SEGMENT message
 
     """
-    pkt = TCPCL()
-    pkt.unpack(buf)
-    return pkt
+    msg = TCPCLv3DataSegment()
+    msg.unpack(buf)
+    return msg
 
 
 def bench_ltp_unpack(buf: bytes) -> LTP:
@@ -90,8 +87,8 @@ def bench_ltp_unpack(buf: bytes) -> LTP:
     return pkt
 
 
-def bench_tcpcl_serialize(pkt: TCPCL) -> bytes:
-    """Serialize a TCPCL packet to bytes.
+def bench_tcpcl_serialize(pkt: TCPCLv3DataSegment) -> bytes:
+    """Serialize a TCPCL v3 DATA_SEGMENT message to bytes.
 
     Returns:
         TCPCL packet as a byte string
@@ -115,17 +112,12 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
     payload = b"A" * payload_size
     bundle_bytes = create_test_bundle(payload)
 
-    # Prepare TCPCL packet (S=1, E=1 triggers BPv7 extraction)
+    # Prepare a TCPCL v3 DATA_SEGMENT message (S=1, E=1 triggers BPv7 extraction)
     msg = TCPCLv3DataSegment()
     msg.s_flag = True
     msg.e_flag = True
-    msg.sequence_number = 1
     msg.payload = bundle_bytes
-    tcpcl_pkt = TCPCL()
-    tcpcl_pkt.version = TCPCLVersion.V3
-    tcpcl_pkt.message_type = TCPCLv3MessageType.DATA_SEGMENT
-    tcpcl_pkt.message = msg
-    tcpcl_buf = bytes(tcpcl_pkt)
+    tcpcl_buf = bytes(msg)
 
     # Prepare LTP packet (Client Service ID 1 triggers BPv7 extraction)
     ltp_pkt = LTP()
@@ -141,9 +133,7 @@ def run_benchmark(payload_size: int, iterations: int = 10000) -> None:
     t_ltp_unpack = timeit.timeit(lambda: bench_ltp_unpack(ltp_buf), number=iterations)
 
     # Time Serialization
-    t_tcpcl_ser = timeit.timeit(
-        lambda: bench_tcpcl_serialize(tcpcl_pkt), number=iterations
-    )
+    t_tcpcl_ser = timeit.timeit(lambda: bench_tcpcl_serialize(msg), number=iterations)
     t_ltp_ser = timeit.timeit(lambda: bench_ltp_serialize(ltp_pkt), number=iterations)
 
     print(f"\nPayload Size: {payload_size} bytes | Iterations: {iterations}")  # ruff: ignore[print]

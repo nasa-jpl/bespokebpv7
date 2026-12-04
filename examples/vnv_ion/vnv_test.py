@@ -52,10 +52,21 @@ from bespokebpv7 import BlockType, BPv7, CRCType
 received_responses: list[bytes] = []
 
 
-def udp_receiver(stop: threading.Event, rport: int = 2113) -> None:
-    """Listen for incoming UDP packets and parses them as BPv7 bundles."""
+def udp_receiver(
+    stop: threading.Event,
+    rport: int = 2113,
+    ready: threading.Event | None = None,
+) -> None:
+    """Listen for incoming UDP packets and parses them as BPv7 bundles.
+
+    Sets ``ready`` once the socket is bound, so the sender can wait before
+    transmitting. Without this, an echo can arrive before the port is open
+    and be dropped.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(("127.0.0.1", rport))
+        if ready is not None:
+            ready.set()
         s.settimeout(1)
         while not stop.is_set():
             try:
@@ -95,8 +106,9 @@ def create_bundle(
     creation: bool = False,
     add_ext: bool = False,
     pldnum: int = 1,
+    src_eid: str = "ipn:2.1",
 ) -> bytes:
-    """Create a BPv7 bundle with specificed parameters.
+    """Create a BPv7 bundle with specified parameters.
 
     Returns:
         Populated bundle
@@ -106,7 +118,7 @@ def create_bundle(
 
     """
     bundle = BPv7()
-    bundle.primary_block.route.source_eid = "ipn:2.1"
+    bundle.primary_block.route.source_eid = src_eid
     bundle.primary_block.route.dest_eid = "ipn:3.1"
     bundle.add_payload_block(b"Hello world!")
     if pldnum != 1:
@@ -135,7 +147,7 @@ def generate_malformed_bytes(
     """Generate a bundle with bad extension block data.
 
     Args:
-        target_block_type: Blocktype to malicously modify
+        target_block_type: Blocktype to maliciously modify
         injection_bytes: The bad bytes to add to the target's valid CBOR.
 
     Returns:
@@ -171,14 +183,19 @@ if __name__ == "__main__":
 
     print("--- Starting Bespoke BPv7 Verification Suite ---")
     stop_event = threading.Event()
+    receiver_ready = threading.Event()
     receiver_thread = threading.Thread(
         target=udp_receiver,
         args=(
             stop_event,
             vargs.recv_port,
+            receiver_ready,
         ),
     )
     receiver_thread.start()
+    if not receiver_ready.wait(timeout=5):
+        msg = f"Receiver did not bind 127.0.0.1:{vargs.recv_port} within 5 s."
+        raise RuntimeError(msg)
 
     test_cases: list[tuple[str, bytes]] = [
         (
@@ -196,7 +213,7 @@ if __name__ == "__main__":
         time.sleep(3)
 
     print("\n[Test] Sending conformant bundle (expecting echo)...")
-    b_good = create_bundle(crc=True, creation=True)
+    b_good = create_bundle(crc=True, creation=True, src_eid="ipn:2.2")
     send_bundle(bytes(b_good), vargs.src_port)
     time.sleep(3)
 

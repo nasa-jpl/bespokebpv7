@@ -95,6 +95,8 @@ cd ../2.ipn.udp
 echo "Sending bping..."
 echo
 bping -c 3 ipn:2.1 ipn:3.1
+# V&V Test Scenario: The MITM proxy invalidates the BIB, so a bping failure is the expected result.
+# bping exits 1 in that case; the check below treats exit status 1 as success (RETVAL=0).
 TEST_RESULT=$?
 
 if [ $TEST_RESULT -eq 1 ]; then

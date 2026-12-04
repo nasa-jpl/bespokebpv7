@@ -46,16 +46,24 @@ from bespokebpv7.block_enum import (
     SchemeCode,
 )
 from bespokebpv7.bpv7 import BPv7
+from bespokebpv7.bundle_params import EndpointID
 from bespokebpv7.ltp import LTP
 from bespokebpv7.segment_enum import CancelReasonCode, LTPSegmentType
 from bespokebpv7.tcpcl import TCPCL, TCPCLStreamParser
-from bespokebpv7.tcpcl_enum import TCPCLv3MessageType, TCPCLv4MessageType, TCPCLVersion
+from bespokebpv7.tcpcl_enum import (
+    TCPCLv3ContactFlags,
+    TCPCLv3MessageType,
+    TCPCLv4MessageType,
+    TCPCLVersion,
+)
 from bespokebpv7.tcpcl_messages import (
     TCPCLMessage,
-    TCPCLv3Contact,
+    TCPCLv3ContactHeader,
     TCPCLv3DataAck,
     TCPCLv3DataSegment,
     TCPCLv3Keepalive,
+    TCPCLv3Length,
+    TCPCLv3RefuseBundle,
     TCPCLv3Shutdown,
     TCPCLv4Keepalive,
     TCPCLv4SessInit,
@@ -75,16 +83,20 @@ __all__ = [
     "BundleFlags",
     "CRCType",
     "CancelReasonCode",
+    "EndpointID",
     "LTPSegmentType",
     "SchemeCode",
     "TCPCLMessage",
     "TCPCLStreamParser",
     "TCPCLVersion",
-    "TCPCLv3Contact",
+    "TCPCLv3ContactFlags",
+    "TCPCLv3ContactHeader",
     "TCPCLv3DataAck",
     "TCPCLv3DataSegment",
     "TCPCLv3Keepalive",
+    "TCPCLv3Length",
     "TCPCLv3MessageType",
+    "TCPCLv3RefuseBundle",
     "TCPCLv3Shutdown",
     "TCPCLv4Keepalive",
     "TCPCLv4MessageType",

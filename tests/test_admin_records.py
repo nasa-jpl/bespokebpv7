@@ -39,9 +39,11 @@ software to foreign countries or providing access to foreign persons.
 *****************************************************************************
 """
 
+from typing import Any
+
 import cbor2
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 from strategies import (
     base_status_report_strategy,
@@ -219,7 +221,7 @@ def test_bundle_status_report_roundtrip(
 ) -> None:
     """Test serialization and deserialization of BundleStatusReport.
 
-    Verifies:
+    The test checks:
     1. Correct handling of the fragmentation field (present vs None).
     2. Correct length of the status report list (6 elements with frag, 4 without).
     3. Data integrity after roundtrip.
@@ -293,3 +295,61 @@ def test_bundle_status_report_structure_raises_on_truncated_admin_record() -> No
 
     with pytest.raises(ValueError, match="Admin record CBOR array too short"):
         bundle_converter.structure(canonical_list, BundleStatusReport)
+
+
+@pytest.mark.parametrize(
+    ("dest", "dest_cbor"),
+    [("ipn:2.1", [2, [2, 1]]), ("dtn:none", [1, 0])],
+)
+def test_dest_seq_admin_encoding_stable(dest: str, dest_cbor: list[Any]) -> None:
+    """dest_seq encodes to the same CBOR as before the EndpointID change."""
+    ccs = CompressedCustodySignal()
+    ccs.set_custody_acceptance(
+        CTBundleSequence(dest_seq=dest, first_seq_num=5, seq_range=3)
+    )
+    # _unstructure() sets ccs.data as a side effect (admin_records.py); the
+    # assertions read that attribute, not the return value.
+    ccs._unstructure()
+    expected_payload = [
+        ccs.record_type,
+        {int(CustodyAcceptanceCode.CT_ACCEPTED): [[dest_cbor, 5, 3]]},
+    ]
+    assert cbor2.loads(ccs.data) == expected_payload
+    assert ccs.data == cbor2.dumps(expected_payload)
+
+
+@given(
+    node=st.integers(min_value=0, max_value=2**31 - 1),
+    service=st.integers(min_value=0, max_value=2**31 - 1),
+)
+def test_dest_seq_ipn_admin_encoding_pbt(node: int, service: int) -> None:
+    """Any IPN destination encodes as the [2, [node, service]] form pinned above.
+
+    Node 0 is excluded. utils.parse_eid_string maps any ipn:0.S to dtn:none
+    because its null check ignores the service number, so ipn:0.1 does not keep
+    its IPN form. That is a known open defect, tracked separately from this test.
+    """
+    assume(node != 0)
+    ccs = CompressedCustodySignal()
+    ccs.set_custody_acceptance(
+        CTBundleSequence(dest_seq=f"ipn:{node}.{service}", first_seq_num=5, seq_range=3)
+    )
+    ccs._unstructure()
+    expected_payload = [
+        ccs.record_type,
+        {int(CustodyAcceptanceCode.CT_ACCEPTED): [[[2, [node, service]], 5, 3]]},
+    ]
+    assert cbor2.loads(ccs.data) == expected_payload
+
+
+@given(first=cr_sequence_strategy(), second=cr_sequence_strategy())
+def test_add_report_same_reason_appends_to_existing_list(
+    first: CRBundleSequence, second: CRBundleSequence
+) -> None:
+    """Adding a second report under an existing reason keeps both sequences in order."""
+    reason = next(iter(ReportReason))
+    record = CompressedReportSignal()
+    record.add_report(reason, first)
+    record.add_report(reason, second)
+
+    assert record.reports[reason] == [first, second]

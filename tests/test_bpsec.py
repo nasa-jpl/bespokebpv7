@@ -41,10 +41,14 @@ software to foreign countries or providing access to foreign persons.
 
 import hashlib
 import hmac
+from typing import Any
 
 import cbor2
-from hypothesis import given
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from strategies import (
+    st_aad_scope_flags,
     st_auth_tag,
     st_bib_sha_variant,
     st_crypto_key,
@@ -54,15 +58,20 @@ from strategies import (
 
 from bespokebpv7 import BlockType, BPv7
 from bespokebpv7.block_enum import (
+    AADScopeFlags,
+    BCBAESVariant,
+    BCBParmEnum,
     BIBParmEnum,
     BIBResultEnum,
     BIBSHAVariant,
     IntegrityScopeFlags,
 )
-from bespokebpv7.bpsec import BlockIntegrityBlock
+from bespokebpv7.bpsec import BlockConfidentialityBlock, BlockIntegrityBlock
+from bespokebpv7.bundle_params import EndpointID
 from bespokebpv7.utils import (
     bundle_converter,
     decode_cbor_sequence,
+    encode_cbor_sequence,
 )
 
 
@@ -111,11 +120,13 @@ def test_block_integrity_block_creation(
 
     assert bib.parm_present
 
-    for param in bib.security_parameters:
-        assert param.parm_id in [e.value for e in BIBParmEnum]
+    assert [p.parm_id for p in bib.security_parameters] == [
+        BIBParmEnum.SHA_VARIANT,
+        BIBParmEnum.WRAPPED_KEY,
+        BIBParmEnum.INTEGRITY_SCOPE_FLAGS,
+    ]
 
-    for result in bib.security_results:
-        assert result.result_id in [e.value for e in BIBResultEnum]
+    assert [r.result_id for r in bib.security_results] == [BIBResultEnum.EXPECTED_HMAC]
 
 
 @given(
@@ -188,6 +199,223 @@ def test_bib_additional_flags(initial_flags: int) -> None:
     assert IntegrityScopeFlags(0) <= bib.integrity_scope_flags <= IntegrityScopeFlags(7)
 
 
+@given(inner_items=st.lists(st.integers(min_value=0, max_value=9), max_size=4))
+def test_bib_decode_raises_value_error_on_truncated_security_data(
+    inner_items: list[int],
+) -> None:
+    """Truncated inner BIB security data raises ValueError, not IndexError."""
+    inner = encode_cbor_sequence(inner_items)
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+@pytest.mark.parametrize(
+    "inner_items",
+    [
+        # CONTAIN_SECURITY_PARM set, parameters present, results missing:
+        # len(sec_data) == 5 with parm_present.
+        [[1], 1, 1, [2, [2, 1]], [[3, 3]]],
+    ],
+    ids=["parm-present-missing-results"],
+)
+def test_bib_decode_raises_value_error_on_truncated_parm_present_security_data(
+    inner_items: list[object],
+) -> None:
+    """Truncated inner BIB security data with parm_present set raises ValueError."""
+    inner = encode_cbor_sequence(inner_items)
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+@pytest.mark.parametrize(
+    "inner_items",
+    [
+        # CONTAIN_SECURITY_PARM set, parameters present, results missing:
+        # len(sec_data) == 5 with parm_present.
+        [[1], 2, 1, [2, [2, 1]], [[4, 7]]],
+    ],
+    ids=["parm-present-missing-results"],
+)
+def test_bcb_decode_raises_value_error_on_truncated_parm_present_security_data(
+    inner_items: list[object],
+) -> None:
+    """Truncated inner BCB security data with parm_present set raises ValueError."""
+    inner = encode_cbor_sequence(inner_items)
+    canonical = [BlockType.BCB.value, 3, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BCB security data is malformed"):
+        bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+
+@pytest.mark.parametrize(
+    "inner_items",
+    [[], [1], [1, 1, 1]],
+    ids=["empty", "one-item", "three-items"],
+)
+def test_bcb_decode_raises_value_error_on_truncated_security_data(
+    inner_items: list[int],
+) -> None:
+    """Truncated inner BCB security data raises ValueError, not IndexError."""
+    inner = encode_cbor_sequence(inner_items)
+    canonical = [BlockType.BCB.value, 3, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BCB security data is malformed"):
+        bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+
+@given(scope=st_integrity_scope_flags)
+def test_bib_decode_restores_integrity_scope(scope: int) -> None:
+    """A decoded BIB reports the integrity scope stored in its security parameters."""
+    bib = BlockIntegrityBlock(block_number=2)
+    bib.security_targets = [1]
+    bib.set_sha_variant(BIBSHAVariant.HMAC_512_512)
+    bib.add_integrity_scope(scope)
+    bib.add_security_result(b"\x00" * 64)
+
+    decoded = bundle_converter.structure(
+        bundle_converter.unstructure(bib), BlockIntegrityBlock
+    )
+
+    assert int(decoded.integrity_scope_flags) == scope
+
+
+@given(scope=st_aad_scope_flags)
+def test_bcb_decode_restores_aad_scope(scope: int) -> None:
+    """A decoded BCB reports the AAD scope stored in its security parameters."""
+    bcb = BlockConfidentialityBlock(block_number=3)
+    bcb.security_targets = [1]
+    bcb.set_aes_variant(BCBAESVariant.AES_GCM_256)
+    bcb.add_aad_scope(scope)
+    bcb.add_security_result(b"\x00" * 32)
+
+    decoded = bundle_converter.structure(
+        bundle_converter.unstructure(bcb), BlockConfidentialityBlock
+    )
+
+    assert int(decoded.aad_scope_flags) == scope
+
+
+def _reencoded_inner(
+    block: BlockIntegrityBlock | BlockConfidentialityBlock,
+) -> list[Any]:
+    """Re-encode the block with ``unstructure()`` and return its security data.
+
+    ``unstructure()`` rewrites ``block.data``, so the items are read from the
+    re-encoded bytes rather than from the decoded object.
+
+    Returns:
+        The decoded CBOR items of the block's security data.
+
+    """
+    bundle_converter.unstructure(block)
+    return decode_cbor_sequence(block.data)
+
+
+@given(value=st.binary(max_size=16))
+def test_bib_non_matching_context_preserves_parameter_3(value: bytes) -> None:
+    """Under context 2, a BIB's parameter 3 is an ordinary parameter and decodes."""
+    inner_items = [[1], 2, 1, [2, [2, 1]], [[3, value]], [[]]]
+    canonical = [BlockType.BIB.value, 2, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+    assert [(p.parm_id, p.value) for p in decoded.security_parameters] == [(3, value)]
+    assert _reencoded_inner(decoded) == inner_items
+
+
+@given(value=st.binary(max_size=16))
+def test_bcb_non_matching_context_preserves_parameter_4(value: bytes) -> None:
+    """Under context 1, a BCB's parameter 4 is an ordinary parameter and decodes."""
+    inner_items = [[1], 1, 1, [2, [2, 1]], [[4, value]], [[]]]
+    canonical = [BlockType.BCB.value, 3, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+    assert [(p.parm_id, p.value) for p in decoded.security_parameters] == [(4, value)]
+    assert _reencoded_inner(decoded) == inner_items
+
+
+def test_bib_non_matching_context_leaves_default_scope() -> None:
+    """An integer parameter 3 under context 2 does not overwrite the default scope."""
+    inner_items = [[1], 2, 1, [2, [2, 1]], [[3, 3]], [[]]]
+    canonical = [BlockType.BIB.value, 2, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+    assert decoded.integrity_scope_flags == IntegrityScopeFlags(7)
+
+
+def test_bcb_non_matching_context_leaves_default_scope() -> None:
+    """An integer parameter 4 under context 1 does not overwrite the default scope."""
+    inner_items = [[1], 1, 1, [2, [2, 1]], [[4, 3]], [[]]]
+    canonical = [BlockType.BCB.value, 3, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+    assert decoded.aad_scope_flags == AADScopeFlags(7)
+
+
+@given(value=st.text(max_size=8))
+def test_bcb_matching_context_rejects_non_integer_scope_parameter(value: str) -> None:
+    """Under context 2, a non-integer AAD scope parameter raises ValueError."""
+    inner = encode_cbor_sequence([[1], 2, 1, [2, [2, 1]], [[4, value]], [[]]])
+    canonical = [BlockType.BCB.value, 3, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BCB security data is malformed"):
+        bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+
+@given(source=st.one_of(st.just("dtn:node"), st.text(max_size=16)))
+def test_bib_security_source_text_round_trip(source: str) -> None:
+    """A CBOR text security source re-encodes to the same text, not a list."""
+    inner_items = [[1], 1, 1, source, [[3, 3]], [[]]]
+    canonical = [BlockType.BIB.value, 2, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+    assert _reencoded_inner(decoded) == inner_items
+
+
+@given(source=st.one_of(st.just("dtn:node"), st.text(max_size=16)))
+def test_bcb_security_source_text_round_trip(source: str) -> None:
+    """A CBOR text security source on a BCB re-encodes to the same text."""
+    inner_items = [[1], 2, 1, source, [[4, 7]], [[]]]
+    canonical = [BlockType.BCB.value, 3, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockConfidentialityBlock)
+
+    assert _reencoded_inner(decoded) == inner_items
+
+
+@given(source=st.text(max_size=8).filter(lambda s: ":" not in s))
+@example(source="foo")
+def test_security_source_malformed_text_passthrough(source: str) -> None:
+    """Text without a colon decodes as raw passthrough and re-encodes unchanged."""
+    inner_items = [[1], 1, 1, source, [[3, 3]], [[]]]
+    canonical = [BlockType.BIB.value, 2, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+    assert str(decoded.security_source) == source
+    assert _reencoded_inner(decoded) == inner_items
+
+
+def test_security_source_list_round_trip() -> None:
+    """A CBOR-list security source keeps its EndpointID and re-encodes identically."""
+    inner_items = [[1], 1, 1, [2, [2, 1]], [[3, 3]], [[]]]
+    canonical = [BlockType.BIB.value, 2, 0, 0, encode_cbor_sequence(inner_items)]
+
+    decoded = bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+    assert decoded.security_source == EndpointID.from_value([2, [2, 1]])
+    assert str(decoded.security_source) == "ipn:2.1"
+    assert _reencoded_inner(decoded) == inner_items
+
+
 # RFC 9173 Appendix A.1: BIB-HMAC-SHA2 (HMAC 512/512) over the payload block
 RFC9173_A1_KEY = bytes.fromhex("1a2b1a2b1a2b1a2b1a2b1a2b1a2b1a2b")
 RFC9173_A1_PAYLOAD = b"Ready to generate a 32-byte payload"
@@ -216,7 +444,7 @@ def test_bib_rfc9173_a1_create() -> None:
 
     bib = BlockIntegrityBlock(block_number=2)
     bib.security_targets = [1]
-    bib.security_source = [2, [2, 1]]
+    bib.security_source = EndpointID.from_value([2, [2, 1]])
     bib.set_sha_variant(BIBSHAVariant.HMAC_512_512)
     bib.integrity_scope_flags = scope
     bib.add_integrity_scope()
@@ -243,3 +471,109 @@ def test_bib_rfc9173_a1_verify() -> None:
     ippt = cbor2.dumps(0) + cbor2.dumps(payload.data)
     mac = hmac.new(RFC9173_A1_KEY, ippt, hashlib.sha512).digest()
     assert hmac.compare_digest(mac, bib.security_results[0].value)
+
+
+@pytest.mark.parametrize(
+    "inner_items",
+    [
+        # sec_data[2] (flags) is a string, not an integer.
+        [[1], 1, "x", [2, [2, 1]], [[]]],
+    ],
+    ids=["non-integer-flags"],
+)
+def test_bib_decode_rejects_non_integer_flags(inner_items: list[object]) -> None:
+    """A non-integer security context flags field raises ValueError."""
+    inner = encode_cbor_sequence(inner_items)
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+def test_bib_decode_rejects_non_list_parameter_slot() -> None:
+    """With CONTAIN_SECURITY_PARM set, a non-list parameter slot raises ValueError."""
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], "not-a-list", [[]]])
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+@given(value=st.text(max_size=8))
+def test_bib_decode_rejects_non_integer_scope_parameter(value: str) -> None:
+    """An integrity scope parameter whose value is not an integer raises ValueError."""
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [[3, value]], [[]]])
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+def test_bib_decode_rejects_non_list_results_slot() -> None:
+    """A results slot that is not a list of lists raises ValueError."""
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [[3, 3]], [5]])
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+def test_bib_decode_rejects_malformed_parameter_entry() -> None:
+    """A parameter entry that cannot be structured raises ValueError."""
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [5], [[]]])
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+def test_bib_decode_rejects_malformed_result_entry() -> None:
+    """A result entry that cannot be structured raises ValueError."""
+    inner = encode_cbor_sequence([[1], 1, 1, [2, [2, 1]], [[3, 3]], [[5]]])
+    canonical = [BlockType.BIB.value, 2, 0, 0, inner]
+
+    with pytest.raises(ValueError, match="BIB security data is malformed"):
+        bundle_converter.structure(canonical, BlockIntegrityBlock)
+
+
+def test_bib_set_sha_variant_defaults_to_hmac_384_384() -> None:
+    """Calling set_sha_variant with no argument selects HMAC-384/384."""
+    bib = BlockIntegrityBlock(block_number=2)
+    bib.set_sha_variant()
+
+    assert bib.parm_present is True
+    assert bib.security_parameters[-1].value == BIBSHAVariant.HMAC_384_384
+
+
+def test_bib_without_parameters_roundtrips() -> None:
+    """A BIB with no security parameters omits the parameter slot on encode."""
+    bib = BlockIntegrityBlock(block_number=2)
+    bib.parm_present = False
+    bib.security_targets = [1]
+    bib.add_security_result(b"\x00" * 32)
+
+    decoded = bundle_converter.structure(
+        bundle_converter.unstructure(bib), BlockIntegrityBlock
+    )
+
+    assert decoded.parm_present is False
+    assert decoded.security_parameters == []
+    assert decoded.security_results[0].value == b"\x00" * 32
+
+
+def test_bcb_set_aes_variant_defaults_to_aes_gcm_256() -> None:
+    """Calling set_aes_variant with no argument selects AES-GCM-256."""
+    bcb = BlockConfidentialityBlock(block_number=3)
+    bcb.set_aes_variant()
+
+    assert bcb.parm_present is True
+    assert bcb.security_parameters[-1].value == BCBAESVariant.AES_GCM_256
+
+
+def test_bcb_add_aad_scope_defaults_to_current_scope() -> None:
+    """add_aad_scope with no argument stores the block's current AAD scope."""
+    bcb = BlockConfidentialityBlock(block_number=3)
+    bcb.add_aad_scope()
+
+    assert bcb.security_parameters[-1].parm_id == BCBParmEnum.AAD_SCOPE_FLAGS
+    assert bcb.security_parameters[-1].value == int(bcb.aad_scope_flags)

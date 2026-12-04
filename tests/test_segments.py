@@ -51,6 +51,7 @@ from bespokebpv7 import (
 from bespokebpv7.segments import (
     CancelSegment,
     DataSegment,
+    LTPSegment,
     ReportAckSegment,
     ReportSegment,
 )
@@ -237,3 +238,33 @@ def test_report_segment_rejects_wrong_type() -> None:
 
     with pytest.raises(ValueError, match="Expected REPORT"):
         ReportSegment._structure(ra_seg._unstructure())
+
+
+@given(declared=st.integers(min_value=1, max_value=500), data=st.data())
+def test_datasegment_short_payload_raises(declared: int, data: st.DataObject) -> None:
+    """A payload strictly shorter than the declared client length is rejected."""
+    payload = data.draw(st.binary(max_size=declared - 1))
+    seg = DataSegment()
+    seg.segment_type = LTPSegmentType.DATA_RED
+    seg.client_length = declared
+    seg.data = payload
+    raw = seg._unstructure()
+    with pytest.raises(ValueError, match="Data Segment payload is"):
+        DataSegment._structure(raw)
+
+
+@given(mutation=st.binary(max_size=16))
+def test_header_mutation_is_appended_after_fixed_header(mutation: bytes) -> None:
+    """Header mutation bytes follow the fixed LTP header fields, for any content."""
+    base = LTPSegment()._unstructure()
+    mutated = LTPSegment(header_mutation=mutation)._unstructure()
+
+    assert mutated == base + mutation
+
+
+def test_report_ack_rejects_other_segment_type() -> None:
+    """A ReportAck parse rejects bytes that encode another segment type."""
+    raw = DataSegment()._unstructure()
+
+    with pytest.raises(ValueError, match="Expected REPORT_ACK"):
+        ReportAckSegment._structure(raw)
