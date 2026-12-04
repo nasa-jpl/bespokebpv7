@@ -230,6 +230,10 @@ class AbstractSecurityBlock(CanonicalBlock):
         self.security_context_flags &= ~int(security_flag)
 
 
+# RFC 9173 security context IDs. Each defines the scope parameter it owns.
+BIB_SECURITY_CONTEXT_ID = 1  # BIB-HMAC-SHA2 (INTEGRITY_SCOPE_FLAGS)
+BCB_SECURITY_CONTEXT_ID = 2  # BCB-AES-GCM (AAD_SCOPE_FLAGS)
+
 _SEC_DATA_MIN_FIELDS = 4
 _SEC_DATA_WITHOUT_PARM = 5
 _SEC_DATA_WITH_PARM = 6
@@ -261,11 +265,18 @@ def _validate_security_data_header(sec_data: Any, kind: str) -> int:
 
 
 class _ScopeRestoreConfig(NamedTuple):
-    """Configuration for restoring the wire scope flags after decoding."""
+    """Configuration for restoring the wire scope flags after decoding.
+
+    ``context_id`` is the security context that defines ``parm_id``. Each
+    security context defines its own parameters (RFC 9172, section 3.10), so a
+    block under another context keeps the same parameter ID as an ordinary
+    parameter.
+    """
 
     parm_id: BIBParmEnum | BCBParmEnum
     scope_enum: type[IntegrityScopeFlags] | type[AADScopeFlags]
     scope_attr: str
+    context_id: int
 
 
 def _restore_scope_flags(
@@ -274,6 +285,9 @@ def _restore_scope_flags(
     msg: str,
 ) -> None:
     """Restore the scope flags from the decoded scope parameter, if present.
+
+    Callers pass only a block whose ``security_context_id`` equals
+    ``config.context_id``.
 
     Raises:
         ValueError: if a scope parameter value is not an integer.
@@ -321,7 +335,12 @@ def _structure_security_body(
         block.security_targets = sec_data[0]
         block.security_context_id = sec_data[1]
         block.security_context_flags = SecurityContextFlags(flags)
-        block.security_source = sec_data[3]
+        # A decoded text value is a wire value, not a URI, so it is kept verbatim
+        # rather than parsed by EndpointID.from_value (which reads str as a URI).
+        value = sec_data[3]
+        block.security_source = (
+            EndpointID(raw=value) if isinstance(value, str) else value
+        )
     except (IndexError, TypeError, KeyError) as err:
         raise ValueError(msg) from err
     next_idx = _SEC_DATA_PARMS_INDEX
@@ -336,7 +355,8 @@ def _structure_security_body(
                 )
             next_idx += 1
             # Restore the wire scope so flag properties reflect the decoded block.
-            _restore_scope_flags(block, scope_restore, msg)
+            if block.security_context_id == scope_restore.context_id:
+                _restore_scope_flags(block, scope_restore, msg)
         except (IndexError, TypeError, KeyError) as err:
             raise ValueError(msg) from err
     results_slot = sec_data[next_idx]
@@ -360,7 +380,7 @@ class BlockIntegrityBlock(AbstractSecurityBlock):
     """Block Integrity Block (BIB)."""
 
     block_type: BlockType = field(default=BlockType.BIB, converter=BlockType)
-    security_context_id: int = field(default=1)
+    security_context_id: int = field(default=BIB_SECURITY_CONTEXT_ID)
     integrity_scope_flags: IntegrityScopeFlags = field(
         default=IntegrityScopeFlags(7),
         converter=IntegrityScopeFlags,
@@ -440,6 +460,7 @@ class BlockIntegrityBlock(AbstractSecurityBlock):
                 parm_id=BIBParmEnum.INTEGRITY_SCOPE_FLAGS,
                 scope_enum=IntegrityScopeFlags,
                 scope_attr="integrity_scope_flags",
+                context_id=BIB_SECURITY_CONTEXT_ID,
             ),
         )
 
@@ -482,7 +503,7 @@ class BlockConfidentialityBlock(AbstractSecurityBlock):
     """Block Confidentiality Block (BCB)."""
 
     block_type: BlockType = field(default=BlockType.BCB, converter=BlockType)
-    security_context_id: int = field(default=2)
+    security_context_id: int = field(default=BCB_SECURITY_CONTEXT_ID)
     aad_scope_flags: AADScopeFlags = field(
         default=AADScopeFlags(7),
         converter=AADScopeFlags,
@@ -563,6 +584,7 @@ class BlockConfidentialityBlock(AbstractSecurityBlock):
                 parm_id=BCBParmEnum.AAD_SCOPE_FLAGS,
                 scope_enum=AADScopeFlags,
                 scope_attr="aad_scope_flags",
+                context_id=BCB_SECURITY_CONTEXT_ID,
             ),
         )
 
